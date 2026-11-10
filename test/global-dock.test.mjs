@@ -94,6 +94,65 @@ function terminalOutput() {
   };
 }
 
+test('F3 and F5 use the selected local Claude in the status Dock and reconnect with its new PID', async t => {
+  const screen = terminalOutput(), calls = [];
+  const session = { id: 'claude:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', sessionId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', provider: 'claude', kind: 'interactive', pid: 111, cwd: '/tmp/waga-proof-resume', name: 'History', status: 'idle' };
+  const resumed = { ...session, pid: 222 };
+  const f = dockFixture(t, { initialViewMode: 'status', outputStream: screen.output,
+    navigationStore: { load: () => ({ selectedKey: session.id, collapsed: [], query: '', provider: null }), save() {} },
+    bridge: { discover: async () => ({ sessions: [session], warnings: [] }) },
+    commandFor: value => { calls.push(['command', value]); return {}; },
+    workspace: {
+      openClaudeHistory: async options => { calls.push(['history', options]); },
+      restartClaude: async value => { calls.push(['restart', value]); return resumed; },
+      focusOrOpen: async value => { calls.push(['open', value]); },
+    } });
+  t.after(async () => { await screen.flush(); screen.terminal.dispose(); });
+  await setImmediate(); await screen.flush();
+  assert.match(screen.frame(), /F3 Claude 과거 대화/);
+  assert.match(screen.frame(), /F5 Claude CLI/);
+  await f.press('f3'); await setImmediate();
+  assert.equal(calls[0][0], 'history'); assert.equal(calls[0][1].cwd, session.cwd);
+  await f.press('f5'); await setImmediate();
+  assert.deepEqual(calls.slice(1), [['restart', session], ['command', resumed], ['open', resumed]]);
+});
+
+test('F3 and F5 target the owning remote PC and require its capability instead of acting locally', async t => {
+  const opened = [], session = { id: 'claude:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', provider: 'claude', kind: 'interactive', cwd: '/remote/waga-proof-project', name: 'Remote', status: 'idle' };
+  let supported = true;
+  const globalDock = new GlobalDock(config, { query: async () => ({ sessions: [session], warnings: [], claudeHistory: supported, claudeRestart: supported }) });
+  const f = dockFixture(t, { globalDock, initialViewMode: 'status', workspace: {
+    openRemoteHost: async (host, spec) => { opened.push({ host: host.id, command: spec.args.at(-1), force: spec.force }); },
+    restartClaude: async () => assert.fail('must not restart locally'),
+    openClaudeHistory: async () => assert.fail('must not open local history'),
+  } });
+  await setImmediate(); await f.press('tab'); await f.press('tab');
+  await f.press('f3'); await setImmediate();
+  await f.press('f5'); await setImmediate();
+  assert.equal(opened.length, 2);
+  assert.equal(opened[0].host, 'home'); assert.equal(opened[0].force, true);
+  assert.match(opened[0].command, /WAGA_CLAUDE_HISTORY=\/remote\/waga-proof-project/);
+  assert.match(opened[1].command, new RegExp(`WAGA_CLAUDE_RESTART=${session.id}`));
+  supported = false; await globalDock.refresh();
+  await f.press('f5');
+  assert.equal(opened.length, 2); assert.match(f.frame(), /Waga 업데이트가 필요/);
+});
+
+test('a remote F5 request runs once by canonical ID despite saved selection, and missing targets never restart another row', async t => {
+  const session = { id: 'claude:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', provider: 'claude', kind: 'interactive', cwd: '/tmp/waga-proof-remote', name: 'Target', status: 'idle' };
+  const calls = [];
+  const f = dockFixture(t, { remoteHost: 'Home', initialClaudeRestartId: session.id,
+    navigationStore: { load: () => ({ selectedKey: 'codex:local', query: 'other', provider: 'codex', collapsed: [] }), save() {} },
+    bridge: { discover: async () => ({ sessions: [session], warnings: [] }) }, commandFor: () => ({}),
+    workspace: { restartClaude: async value => { calls.push(value.id); return value; }, focusOrOpen: async () => {} } });
+  await setImmediate(); await setImmediate();
+  assert.deepEqual(calls, [session.id]);
+  await f.press('r', '', { meta: true }); await setImmediate();
+  assert.deepEqual(calls, [session.id]);
+  const missing = dockFixture(t, { remoteHost: 'Home', initialClaudeRestartId: session.id, workspace: { restartClaude: () => assert.fail('missing target') } });
+  await setImmediate(); assert.match(missing.frame(), /재시작할 Claude CLI를 찾지 못했습니다/);
+});
+
 test('working status animation updates changed rows without blanking or resending the whole Dock', async t => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const screen = terminalOutput();

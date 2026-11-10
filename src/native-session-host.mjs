@@ -66,8 +66,11 @@ export async function runNativeSessionHost(args = process.argv.slice(2), {
   if (provider === "claude" && process.env.WAGA_CLAUDE_LAUNCH) {
     const launchArgs = JSON.parse(process.env.WAGA_CLAUDE_LAUNCH);
     delete process.env.WAGA_CLAUDE_LAUNCH;
+    const resuming = process.env.WAGA_CLAUDE_RESUME === "1";
+    delete process.env.WAGA_CLAUDE_RESUME;
     if (!Array.isArray(launchArgs) || launchArgs.some(arg => typeof arg !== "string")
-      || launchArgs[0] !== "--session-id" || `claude:${launchArgs[1]}` !== sessionId) throw new Error("Invalid Claude launch identity");
+      || launchArgs[0] !== (resuming ? "--resume" : "--session-id")
+      || !(resuming && sessionId.startsWith("claude-resume:") || `claude:${launchArgs[1]}` === sessionId)) throw new Error("Invalid Claude launch identity");
     commandArgs.push(...launchArgs);
   }
   const context = { provider, sessionId, hostPid: processId };

@@ -241,6 +241,8 @@ version 1 Codex 전환 설정은 읽을 때 provider 설정으로 변환되며, 
 | `Tab` / `Shift+Tab` | PC 순환 / 전체 → Codex → Claude 순환 |
 | `Alt+V` | 트리 / 상태 보기 전환 (일반 Dock에서만, PC·제공자 필터 유지) |
 | `F2` | 선택한 세션 이름 변경 |
+| `F3` | 선택한 PC·폴더에서 Claude의 과거 대화 선택 화면 열기 |
+| `F5` | 선택한 Waga 관리 Claude CLI를 설치된 최신 실행 파일로 재시작 |
 | `Alt+N` / `Alt+R` | 새 세션 / 새로고침 |
 | `Alt+D` | local-llm-router를 거치지 않는 provider 기본값 새 세션 (편집 중 `Alt+D`로 전환) |
 | `Alt+S` | 새 세션 Claude·Codex 실행 설정 |
@@ -282,6 +284,15 @@ Codex 네이티브 Agents에서 다른 폴더의 기존 세션을 열면 그 세
 않습니다. 자세한 조건은 [Claude 공식 문서](https://code.claude.com/docs/en/interactive-mode#wait-for-a-usage-limit-to-reset)를 참고하세요.
 외부 CLI도 발견하지만 화면은 원래 터미널에서 관리합니다. Desktop은
 `claude agents --json`에 노출되는 세션만 대상입니다. 전원 종료·재부팅·로그아웃 복구는 범위 밖입니다.
+
+`F3`는 선택한 폴더에서 Claude 자체의 `--resume` 화면을 엽니다. 복구된 대화의 원래
+ID와 작업 폴더로 연결하며, 실행 중인 CLI 대화를 중복으로 열지는 않습니다.
+취소는 `Esc`, 연결 후 Dock 복귀는 `Alt+G`입니다. `Ctrl+A`로 다른 프로젝트까지
+검색하면 Claude 기본 동작에 따라 `cd … && claude --resume …` 명령만 복사하고 종료할 수 있습니다.
+`F5`는 같은 ID·폴더·이름·실행 옵션을 유지하고 최초 프롬프트는 다시 보내지 않습니다.
+작업·승인 대기 중이거나 다른 터미널에서 보고 있는 CLI는 재시작을 거부합니다.
+CLI 업데이트 설치는 별도이며, `F5`는 해당 PC에 이미 설치된 실행 파일을 사용합니다.
+원격 PC도 지원하지만 양쪽 Waga가 이 단축키를 지원하는 버전이어야 합니다.
 
 Codex 0.153.4의 재접속 화면이 예전 출력으로 덮이면 `/raw on`으로 우회할 수 있습니다.
 서식만 단순해지고 로그는 유지됩니다. 새 TUI에서는 다시 필요할 수 있으며,

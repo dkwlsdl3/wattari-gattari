@@ -584,7 +584,8 @@ test("overview follows externally saved workspace order while retaining its sele
 test("overview frame switches to a compact layout when the terminal narrows", () => {
   const frame = buildOverviewFrame({ sessions, selected: 1, width: 40, height: 14, query: "API", warnings: [] });
   assert.match(frame, /WAGA/);
-  assert.match(frame, /CLAUDE/);
+  assert.match(frame, /CODEX/);
+  assert.match(frame, /API 검토/); // The selected row remains visible when the footer needs another line.
   assert.match(frame, /검색/);
   assert.doesNotMatch(frame, /\/work\/ui/);
 });

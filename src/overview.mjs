@@ -626,7 +626,7 @@ export function buildOverviewFrame({ sessions, viewMode = "tree", hostLabel = nu
   };
   const identityLines = !newTask && !renameTask && selectedSession
     ? [...(viewMode === "status" && listWidth < 64 ? [fit(context(nodes[safeSelected], true), usableWidth)] : []), ...wrapPreviewLines(safeText(selectedSession.id), usableWidth)] : [];
-  const visibleRows = Math.max(1, height - (usageLabels.length ? 10 : 9) - (pcTabs ? 1 : 0) - identityLines.length - (newTask ? editorHeight + 3 : 0));
+  const visibleRows = Math.max(1, height - (usageLabels.length ? 11 : 10) - (pcTabs ? 1 : 0) - identityLines.length - (newTask ? editorHeight + 3 : 0));
   const offset = Math.max(0, Math.min(safeSelected - Math.floor(visibleRows / 2), Math.max(0, nodes.length - visibleRows)));
   const wide = listWidth >= 64;
   const contextWidth = viewMode === "status" && wide ? Math.min(32, Math.floor(listWidth * 0.32)) : 0;
@@ -739,8 +739,8 @@ export function buildOverviewFrame({ sessions, viewMode = "tree", hostLabel = nu
   const helpLines = wide
     // Alt+S stays visible in the status header, so the action line spends its
     // width on Alt+D next to Alt+N instead.
-    ? ["Tab PC  Shift+Tab 제공자  Alt+P 연결  Enter 열기  F4 재접속  Shift+↑↓ 순서", "F2 이름 변경  Alt+N 새 세션  Alt+D 기본값  Alt+Y Codex 실행  Alt+R 갱신  Alt+X 보관  Alt+Q 나가기  PgUp/PgDn 응답"]
-    : ["↑↓ 이동  Enter 열기  F4 재접속  Alt+Q 종료", "Tab PC  Shift+Tab 필터  Alt+P 연결", "Alt+D 기본값  Alt+S 설정  Alt+Y 실행  Alt+R 갱신  Alt+X 보관"];
+    ? ["Tab PC  Shift+Tab 제공자  Alt+P 연결  Enter 열기  F4 재접속  Shift+↑↓ 순서", "F2 이름 변경  Alt+N 새 세션  Alt+D 기본값  Alt+Y Codex 실행  Alt+R 갱신  Alt+X 보관  Alt+Q 나가기  PgUp/PgDn 응답", "F3 Claude 과거 대화  F5 Claude CLI 최신 버전 재시작"]
+    : ["↑↓ 이동  Enter 열기  F4 재접속  Alt+Q 종료", "Tab PC  Shift+Tab 필터  Alt+P 연결", "Alt+D 기본값  Alt+S 설정  Alt+Y 실행  Alt+R 갱신  Alt+X 보관", "F3 Claude 과거 대화  F5 Claude CLI 재시작"];
   while (lines.length < height - helpLines.length - (newTask || renameTask ? 4 : 3 + identityLines.length) - (newTask ? editorHeight + 1 : 0)) lines.push("");
   if (newTask) {
     const providerName = newTask.provider === "claude" ? "CLAUDE" : "CODEX";
@@ -820,6 +820,8 @@ export async function runOverview({
   initialRenameId = process.env.WAGA_RENAME_SESSION || null,
   initialViewMode = process.env.WAGA_DOCK_VIEW || 'tree',
   initialSessionForce = process.env.WAGA_OPEN_FORCE === '1',
+  initialClaudeHistory = process.env.WAGA_CLAUDE_HISTORY || null,
+  initialClaudeRestartId = process.env.WAGA_CLAUDE_RESTART || null,
   initialCreate = process.env.WAGA_CREATE_SESSION ? {
     provider: process.env.WAGA_CREATE_PROVIDER || 'claude', cwd: process.env.WAGA_CREATE_CWD || defaultCwd,
     skipRouting: process.env.WAGA_CREATE_SESSION === 'defaults',
@@ -1120,7 +1122,7 @@ export async function runOverview({
     const listWidth = Math.floor(usableWidth * 0.6);
     const rightWidth = usableWidth - listWidth - 3;
     const usageLabels = [formatClaudeUsage(providerUsage.claude), formatCodexUsage(providerUsage.codex)].filter(Boolean);
-    const visibleRows = Math.max(1, height - (usageLabels.length ? 10 : 9));
+    const visibleRows = Math.max(1, height - (usageLabels.length ? 11 : 10));
     const inputRows = Math.max(2, Math.floor((visibleRows - 6) * 0.4));
     const outputRows = Math.max(2, visibleRows - 6 - inputRows);
     const current = previewWindow(preview.output || "최근 조회 범위에 응답이 없습니다.", rightWidth, outputRows, previewOutputOffset);
@@ -1281,6 +1283,17 @@ export async function runOverview({
       state.warnings = reconcileWarning ? [reconcileWarning, ...discovered.warnings] : discovered.warnings;
       warnings = [...refreshStates.values()].flatMap(entry => entry.warnings);
       notice = `마지막 갱신 ${new Date().toLocaleTimeString()}`;
+      if (initialClaudeHistory && (!providerName || providerName === 'claude')) {
+        const cwd = initialClaudeHistory === '1' ? defaultCwd : initialClaudeHistory;
+        initialClaudeHistory = null;
+        openClaudeHistory(cwd);
+      }
+      if (initialClaudeRestartId && (!providerName || providerName === 'claude')) {
+        const target = allSessions.find(session => session.id === initialClaudeRestartId);
+        initialClaudeRestartId = null;
+        if (target) restartClaude(target);
+        else notice = '재시작할 Claude CLI를 찾지 못했습니다.';
+      }
       if (initialRenameId) {
         const target = allSessions.find(session => session.id === initialRenameId);
         if (target) {
@@ -1577,13 +1590,42 @@ export async function runOverview({
       .finally(() => { busy = false; nativeOpen = false; render(); });
   };
 
-  const openHost = async (host, { sessionId, renameSessionId = null, viewMode = 'tree', create, force = false } = {}) => {
+  const openClaudeHistory = (cwd) => {
+    busy = true; nativeOpen = true; overviewVisible = false;
+    notice = 'Claude 과거 대화 선택 화면을 여는 중입니다.';
+    void Promise.resolve().then(() => {
+      if (!workspace.openClaudeHistory) throw Error('Claude 과거 대화 복구는 tmux Dock에서 사용할 수 있습니다.');
+      return workspace.openClaudeHistory({ cwd, executionSettings: providerSettings.claude });
+    }).catch(error => { overviewVisible = true; notice = `F3 복구 실패: ${error.message}`; })
+      .finally(() => { busy = false; nativeOpen = false; render(); });
+  };
+
+  const restartClaude = (target) => {
+    if (target.provider !== 'claude' || target.kind !== 'interactive') {
+      notice = 'F5는 Waga에서 관리하는 대화형 Claude CLI를 재시작합니다.'; render(); return;
+    }
+    busy = true; nativeOpen = true;
+    notice = `${target.name}: 같은 대화를 설치된 최신 Claude CLI로 다시 여는 중입니다.`;
+    render();
+    void Promise.resolve().then(async () => {
+      if (!workspace.restartClaude) throw Error('Claude CLI 재시작은 tmux Dock에서 사용할 수 있습니다.');
+      const resumed = await workspace.restartClaude(target);
+      allSessions = allSessions.map(session => session.id === target.id ? resumed : session);
+      const command = await commandFor(resumed, { codexExecutionMode });
+      overviewVisible = false;
+      await workspace.focusOrOpen(resumed, command);
+      notice = '';
+    }).catch(error => { overviewVisible = true; notice = `F5 재시작 실패: ${error.message}`; })
+      .finally(() => { busy = false; nativeOpen = false; render(); });
+  };
+
+  const openHost = async (host, { sessionId, renameSessionId = null, viewMode = 'tree', create, claudeHistory = null, claudeRestart = null, force = false } = {}) => {
     if (!workspace.openRemoteHost) { notice = '원격 PC 열기는 tmux backend가 필요합니다. waga --backend tmux를 사용하세요.'; render(); return; }
     busy = true;
     nativeOpen = true;
     overviewVisible = false;
     try {
-      const result = await workspace.openRemoteHost(host, { ...remoteCommand(host, { interactive: true, sessionId, renameSessionId, viewMode, create, force }), sessionId, force,
+      const result = await workspace.openRemoteHost(host, { ...remoteCommand(host, { interactive: true, sessionId, renameSessionId, viewMode, create, claudeHistory, claudeRestart, force }), sessionId, force,
         ...(renameSessionId ? { renameSessionId, viewMode } : {}) });
       if (result?.code) throw Error(`${host.name} SSH 연결 종료: exit ${result.code}`);
     } catch (error) { notice = error.message; }
@@ -1850,6 +1892,22 @@ export async function runOverview({
     const nodes = visibleNodes();
     reconcileSelection(nodes);
     const owner = nodes[selected]?.host ?? (pcFilter ? globalDock?.rows().find(host => host.id === pcFilter) : null);
+    if (!key.meta && !key.ctrl && !key.shift && ['f3', 'f5'].includes(key.name)) {
+      const target = nodes[selected]?.session;
+      const history = key.name === 'f3';
+      if (!history && (!target || target.provider !== 'claude' || target.kind !== 'interactive')) {
+        notice = 'F5는 재시작할 대화형 Claude CLI를 선택한 뒤 눌러 주세요.'; render(); return;
+      }
+      if (owner && !owner.local) {
+        const capability = history ? 'claudeHistory' : 'claudeRestart';
+        if (!globalDock.states.get(owner.id)?.summary?.[capability]) {
+          notice = `${owner.name}의 Waga 업데이트가 필요합니다. Alt+P에서 업데이트해 주세요.`; render(); return;
+        }
+        void openHost(owner, { ...(history ? { claudeHistory: target?.cwd ?? nodes[selected]?.cwd ?? '' } : { claudeRestart: target.id }), force: true });
+      } else if (history) openClaudeHistory(target?.cwd ?? nodes[selected]?.cwd ?? defaultCwd);
+      else restartClaude(target);
+      return;
+    }
     if (key.meta && key.name === 'v' && !nativeOpen) {
       const target = nodes[selected]?.session ? nodes[selected] : nodes.find(node => node.key === lastContentKey);
       viewMode = viewMode === 'tree' ? 'status' : 'tree';

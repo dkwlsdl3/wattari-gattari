@@ -243,6 +243,8 @@ No model calls or additional transcript files are created.
 | `Tab` / `Shift+Tab` | Cycle PCs / cycle All → Codex → Claude |
 | `Alt+V` | Toggle Tree / Status view (ordinary Dock only; PC/provider filters stay active) |
 | `F2` | Rename the selected session |
+| `F3` | Open Claude's native history picker on the selected PC and project |
+| `F5` | Restart the selected Waga-managed Claude CLI with the currently installed executable |
 | `Alt+N` / `Alt+R` | New session / refresh |
 | `Alt+D` | New session with provider defaults, skipping local-llm-router (`Alt+D` toggles it while composing) |
 | `Alt+S` | New-session Claude and Codex execution settings |
@@ -268,6 +270,15 @@ process when reopened, including F4; closing a terminal or dock leaves them
 running in tmux. This preserves Claude's native usage-limit wait, when enabled
 for the subscription. Waga does not implement a retry scheduler. See
 [Claude's usage-limit waiting rules](https://code.claude.com/docs/en/interactive-mode#wait-for-a-usage-limit-to-reset).
+
+F3 opens Claude's own `--resume` screen in the selected project. Resumed conversations
+keep their original ID and working directory; already running CLI conversations are rejected.
+Esc cancels; Alt+G returns to Dock after opening a conversation. Ctrl+A includes other
+projects, where Claude may copy a `cd … && claude --resume …` command and exit instead.
+F5 preserves the ID, directory, name and launch options without resending the original
+prompt. Busy sessions and terminals being viewed elsewhere cannot be restarted.
+Install Claude updates separately: F5 uses the executable already installed on that PC.
+Remote PCs require a Waga version supporting these shortcuts on both ends.
 External CLI sessions appear in the list but their original terminal remains
 responsible for the screen. Desktop sessions appear only if exposed by
 `claude agents --json`. Reboot, logout and power-off recovery are outside scope.

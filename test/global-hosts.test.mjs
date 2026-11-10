@@ -77,3 +77,23 @@ test("partial provider discovery remains explicitly partial rather than becoming
   const summary = { sessions: [], warnings: [{ provider: "codex", message: "daemon unavailable" }] };
   assert.deepEqual(await queryHost(host, { run: async () => ({ stdout: JSON.stringify(summary) }) }), summary);
 });
+
+test("Claude recovery capabilities and exact remote actions survive SSH transport", async t => {
+  const summary = { sessions: [], warnings: [], claudeHistory: true, claudeRestart: true };
+  assert.deepEqual(await queryHost(host, { run: async () => ({ stdout: JSON.stringify(summary) }) }), summary);
+  const id = "claude:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const { execFileSync } = await import("node:child_process");
+  const fs = await import("node:fs"), os = await import("node:os"), path = await import("node:path");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "waga-proof-remote-resume-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const command = path.join(root, "Waga's probe");
+  fs.writeFileSync(command, `#!${process.execPath}\nconsole.log(JSON.stringify([process.env.WAGA_CLAUDE_HISTORY,process.env.WAGA_CLAUDE_RESTART]));\n`, { mode: 0o700 });
+  const probe = { ...host, command };
+  for (const action of [{ claudeHistory: "/tmp/waga-proof-a ' $(false)" }, { claudeHistory: "" }, { claudeRestart: id }]) {
+    const spec = remoteCommand(probe, { interactive: true, ...action });
+    const result = JSON.parse(execFileSync("sh", ["-c", spec.args.at(-1)], { encoding: "utf8", env: {} }));
+    assert.deepEqual(result, [action.claudeHistory === "" ? "1" : action.claudeHistory ?? null, action.claudeRestart ?? null]);
+  }
+  for (const action of [{ claudeHistory: "relative" }, { claudeRestart: "codex:bad" }, { claudeHistory: "", claudeRestart: id }, { claudeRestart: id, sessionId: id }])
+    assert.throws(() => remoteCommand(host, action), { code: "INVALID_HOSTS" });
+});
