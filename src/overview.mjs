@@ -739,8 +739,8 @@ export function buildOverviewFrame({ sessions, viewMode = "tree", hostLabel = nu
   const helpLines = wide
     // Alt+S stays visible in the status header, so the action line spends its
     // width on Alt+D next to Alt+N instead.
-    ? ["Tab PC  Shift+Tab 제공자  Alt+P 연결  Enter 열기  F4 재접속  Shift+↑↓ 순서", "F2 이름 변경  Alt+N 새 세션  Alt+D 기본값  Alt+Y Codex 실행  Alt+R 갱신  Alt+X 보관  Alt+Q 나가기  PgUp/PgDn 응답", "F3 Claude 과거 대화  F5 Claude CLI 최신 버전 재시작"]
-    : ["↑↓ 이동  Enter 열기  F4 재접속  Alt+Q 종료", "Tab PC  Shift+Tab 필터  Alt+P 연결", "Alt+D 기본값  Alt+S 설정  Alt+Y 실행  Alt+R 갱신  Alt+X 보관", "F3 Claude 과거 대화  F5 Claude CLI 재시작"];
+    ? ["Tab PC  Shift+Tab 제공자  Alt+P 연결  Enter 열기  F4 재접속  Shift+↑↓ 순서", "F2 이름 변경  Alt+N 새 세션  Alt+D 기본값  Alt+Y Codex 실행  Alt+R 갱신  Alt+X 보관  Alt+Q 나가기  PgUp/PgDn 응답", "F3 과거 대화  F5 Claude CLI 최신 버전 재시작"]
+    : ["↑↓ 이동  Enter 열기  F4 재접속  Alt+Q 종료", "Tab PC  Shift+Tab 필터  Alt+P 연결", "Alt+D 기본값  Alt+S 설정  Alt+Y 실행  Alt+R 갱신  Alt+X 보관", "F3 과거 대화  F5 Claude CLI 재시작"];
   while (lines.length < height - helpLines.length - (newTask || renameTask ? 4 : 3 + identityLines.length) - (newTask ? editorHeight + 1 : 0)) lines.push("");
   if (newTask) {
     const providerName = newTask.provider === "claude" ? "CLAUDE" : "CODEX";
@@ -820,7 +820,8 @@ export async function runOverview({
   initialRenameId = process.env.WAGA_RENAME_SESSION || null,
   initialViewMode = process.env.WAGA_DOCK_VIEW || 'tree',
   initialSessionForce = process.env.WAGA_OPEN_FORCE === '1',
-  initialClaudeHistory = process.env.WAGA_CLAUDE_HISTORY || null,
+  initialHistory = process.env.WAGA_CODEX_HISTORY ? { provider: 'codex', cwd: process.env.WAGA_CODEX_HISTORY }
+    : process.env.WAGA_CLAUDE_HISTORY ? { provider: 'claude', cwd: process.env.WAGA_CLAUDE_HISTORY } : null,
   initialClaudeRestartId = process.env.WAGA_CLAUDE_RESTART || null,
   initialCreate = process.env.WAGA_CREATE_SESSION ? {
     provider: process.env.WAGA_CREATE_PROVIDER || 'claude', cwd: process.env.WAGA_CREATE_CWD || defaultCwd,
@@ -1283,10 +1284,10 @@ export async function runOverview({
       state.warnings = reconcileWarning ? [reconcileWarning, ...discovered.warnings] : discovered.warnings;
       warnings = [...refreshStates.values()].flatMap(entry => entry.warnings);
       notice = `마지막 갱신 ${new Date().toLocaleTimeString()}`;
-      if (initialClaudeHistory && (!providerName || providerName === 'claude')) {
-        const cwd = initialClaudeHistory === '1' ? defaultCwd : initialClaudeHistory;
-        initialClaudeHistory = null;
-        openClaudeHistory(cwd);
+      if (initialHistory && (!providerName || providerName === initialHistory.provider)) {
+        const { provider, cwd } = initialHistory;
+        initialHistory = null;
+        openHistory(provider, cwd === '1' ? defaultCwd : cwd);
       }
       if (initialClaudeRestartId && (!providerName || providerName === 'claude')) {
         const target = allSessions.find(session => session.id === initialClaudeRestartId);
@@ -1590,12 +1591,14 @@ export async function runOverview({
       .finally(() => { busy = false; nativeOpen = false; render(); });
   };
 
-  const openClaudeHistory = (cwd) => {
+  const openHistory = (provider, cwd) => {
     busy = true; nativeOpen = true; overviewVisible = false;
-    notice = 'Claude 과거 대화 선택 화면을 여는 중입니다.';
+    const label = provider === 'codex' ? 'Codex' : 'Claude';
+    notice = `${label} 과거 대화 선택 화면을 여는 중입니다.`;
     void Promise.resolve().then(() => {
-      if (!workspace.openClaudeHistory) throw Error('Claude 과거 대화 복구는 tmux Dock에서 사용할 수 있습니다.');
-      return workspace.openClaudeHistory({ cwd, executionSettings: providerSettings.claude });
+      if (provider === 'codex' && workspace.openCodexHistory) return workspace.openCodexHistory({ cwd });
+      if (provider === 'claude' && workspace.openClaudeHistory) return workspace.openClaudeHistory({ cwd, executionSettings: providerSettings.claude });
+      throw Error(`${label} 과거 대화 복구는 tmux Dock에서 사용할 수 있습니다.`);
     }).catch(error => { overviewVisible = true; notice = `F3 복구 실패: ${error.message}`; })
       .finally(() => { busy = false; nativeOpen = false; render(); });
   };
@@ -1619,13 +1622,13 @@ export async function runOverview({
       .finally(() => { busy = false; nativeOpen = false; render(); });
   };
 
-  const openHost = async (host, { sessionId, renameSessionId = null, viewMode = 'tree', create, claudeHistory = null, claudeRestart = null, force = false } = {}) => {
+  const openHost = async (host, { sessionId, renameSessionId = null, viewMode = 'tree', create, claudeHistory, codexHistory, claudeRestart, force = false } = {}) => {
     if (!workspace.openRemoteHost) { notice = '원격 PC 열기는 tmux backend가 필요합니다. waga --backend tmux를 사용하세요.'; render(); return; }
     busy = true;
     nativeOpen = true;
     overviewVisible = false;
     try {
-      const result = await workspace.openRemoteHost(host, { ...remoteCommand(host, { interactive: true, sessionId, renameSessionId, viewMode, create, claudeHistory, claudeRestart, force }), sessionId, force,
+      const result = await workspace.openRemoteHost(host, { ...remoteCommand(host, { interactive: true, sessionId, renameSessionId, viewMode, create, claudeHistory, codexHistory, claudeRestart, force }), sessionId, force,
         ...(renameSessionId ? { renameSessionId, viewMode } : {}) });
       if (result?.code) throw Error(`${host.name} SSH 연결 종료: exit ${result.code}`);
     } catch (error) { notice = error.message; }
@@ -1895,16 +1898,18 @@ export async function runOverview({
     if (!key.meta && !key.ctrl && !key.shift && ['f3', 'f5'].includes(key.name)) {
       const target = nodes[selected]?.session;
       const history = key.name === 'f3';
+      const historyProvider = target?.provider ?? provider ?? 'claude';
+      const historyCwd = target?.cwd ?? nodes[selected]?.cwd;
       if (!history && (!target || target.provider !== 'claude' || target.kind !== 'interactive')) {
         notice = 'F5는 재시작할 대화형 Claude CLI를 선택한 뒤 눌러 주세요.'; render(); return;
       }
       if (owner && !owner.local) {
-        const capability = history ? 'claudeHistory' : 'claudeRestart';
+        const capability = history ? `${historyProvider}History` : 'claudeRestart';
         if (!globalDock.states.get(owner.id)?.summary?.[capability]) {
           notice = `${owner.name}의 Waga 업데이트가 필요합니다. Alt+P에서 업데이트해 주세요.`; render(); return;
         }
-        void openHost(owner, { ...(history ? { claudeHistory: target?.cwd ?? nodes[selected]?.cwd ?? '' } : { claudeRestart: target.id }), force: true });
-      } else if (history) openClaudeHistory(target?.cwd ?? nodes[selected]?.cwd ?? defaultCwd);
+        void openHost(owner, { [capability]: history ? historyCwd ?? '' : target.id, force: true });
+      } else if (history) openHistory(historyProvider, historyCwd ?? filterCwd ?? defaultCwd);
       else restartClaude(target);
       return;
     }

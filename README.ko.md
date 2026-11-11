@@ -241,7 +241,7 @@ version 1 Codex 전환 설정은 읽을 때 provider 설정으로 변환되며, 
 | `Tab` / `Shift+Tab` | PC 순환 / 전체 → Codex → Claude 순환 |
 | `Alt+V` | 트리 / 상태 보기 전환 (일반 Dock에서만, PC·제공자 필터 유지) |
 | `F2` | 선택한 세션 이름 변경 |
-| `F3` | 선택한 PC·폴더에서 Claude의 과거 대화 선택 화면 열기 |
+| `F3` | 선택한 PC·폴더에서 Claude 또는 Codex의 과거 대화 선택 화면 열기 |
 | `F5` | 선택한 Waga 관리 Claude CLI를 설치된 최신 실행 파일로 재시작 |
 | `Alt+N` / `Alt+R` | 새 세션 / 새로고침 |
 | `Alt+D` | local-llm-router를 거치지 않는 provider 기본값 새 세션 (편집 중 `Alt+D`로 전환) |
@@ -285,10 +285,13 @@ Codex 네이티브 Agents에서 다른 폴더의 기존 세션을 열면 그 세
 외부 CLI도 발견하지만 화면은 원래 터미널에서 관리합니다. Desktop은
 `claude agents --json`에 노출되는 세션만 대상입니다. 전원 종료·재부팅·로그아웃 복구는 범위 밖입니다.
 
-`F3`는 선택한 폴더에서 Claude 자체의 `--resume` 화면을 엽니다. 복구된 대화의 원래
-ID와 작업 폴더로 연결하며, 실행 중인 CLI 대화를 중복으로 열지는 않습니다.
-취소는 `Esc`, 연결 후 Dock 복귀는 `Alt+G`입니다. `Ctrl+A`로 다른 프로젝트까지
-검색하면 Claude 기본 동작에 따라 `cd … && claude --resume …` 명령만 복사하고 종료할 수 있습니다.
+`F3`는 선택한 세션의 제공자에 맞는 과거 대화 목록을 엽니다. 폴더 행이나 빈 Dock에서는
+`Shift+Tab`으로 제공자를 고를 수 있고, 전체 필터에서는 Claude가 기본입니다.
+Codex는 선택한 PC의 App Server에 연결하는 `codex resume`을 별도 창에서 엽니다.
+Dock으로 돌아가려면 `Alt+G`를 누릅니다.
+Claude의 `--resume`은 복구된 대화의 원래 ID와 작업 폴더로 연결하며 실행 중인 CLI 대화를
+중복으로 열지 않습니다. Claude 목록은 `Esc`로 취소할 수 있습니다. `Ctrl+A`로 다른 프로젝트까지
+검색하면 Claude 기본 동작에 따라 `cd … && claude --resume …` 명령을 복사하고 종료할 수 있습니다.
 `F5`는 같은 ID·폴더·이름·실행 옵션을 유지하고 최초 프롬프트는 다시 보내지 않습니다.
 작업·승인 대기 중이거나 다른 터미널에서 보고 있는 CLI는 재시작을 거부합니다.
 CLI 업데이트 설치는 별도이며, `F5`는 해당 PC에 이미 설치된 실행 파일을 사용합니다.

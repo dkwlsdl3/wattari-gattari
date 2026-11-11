@@ -379,8 +379,9 @@ provider가 소유합니다. 사용법과 단축키는 [README](../../README.ko.
   이 교체 규칙은 BG attach에만 적용합니다. 대화형 CLI는 Waga marker·전체 UUID·실제 자식
   PID를 확인한 원래 프로세스만 연결합니다. F4도 같은 프로세스를 유지하며, 종료·대상 불일치 시
   재실행하지 않습니다. 발견 목록에서 일시 누락되어도 대화형 창을 정리하지 않습니다.
-- 대화 복구·CLI 교체는 명시적 단축키로 분리합니다. F3는 native `--resume` 선택 화면과
-  실행별 훅을 사용해 선택된 전체 UUID·실제 cwd를 retained 창에 연결합니다. 선택 전에는
+- 대화 복구·CLI 교체는 명시적 단축키로 분리합니다. F3는 세션의 제공자 또는 제공자 필터를 따릅니다.
+  Codex는 선택한 PC의 App Server에 연결하는 native `codex resume` 선택 화면을 엽니다.
+  Claude는 native `--resume` 선택 화면과 실행별 훅을 사용해 전체 UUID·실제 cwd를 retained 창에 연결합니다. 선택 전에는
   세션 목록에 올리지 않고, 실행 중인 UUID를 고르면 새 picker frontend만 종료합니다.
   F5는 Waga 관리 marker·원래 PID·native idle 상태·활성 client 부재를 확인한 뒤,
   같은 UUID·cwd·이름·실행 옵션으로 설치된 CLI를 재실행합니다. 최초 프롬프트는 재전송하지

@@ -48,16 +48,20 @@ export async function nativeSessionCommand(session, { codexProvider = new CodexP
     return { command: "claude", args: ["attach", session.nativeId], cwd };
   }
 
+  return nativeCodexResumeCommand(cwd, { session, codexProvider, codexExecutionMode, startDaemon });
+}
+
+export async function nativeCodexResumeCommand(cwd, { session, codexProvider = new CodexProvider(), codexExecutionMode = "default", startDaemon = true } = {}) {
   const daemon = await codexProvider.daemonInfo({ start: startDaemon });
   if (daemon.status !== "running" || typeof daemon.socketPath !== "string" || !path.isAbsolute(daemon.socketPath)) {
     throw Object.assign(new Error("Codex native app-server daemon is unavailable"), { code: "CODEX_DAEMON_UNAVAILABLE" });
   }
   return {
     command: "codex",
-    args: ["resume", session.nativeId, "--remote", `unix://${daemon.socketPath}`,
+    args: ["resume", ...(session ? [session.nativeId] : []), "--remote", `unix://${daemon.socketPath}`,
       ...(process.env.WAGA_REMOTE_HOST ? ['--no-alt-screen', '-c', 'check_for_update_on_startup=false'] : []),
       "-c", 'tui.terminal_title=["thread-id"]'],
     cwd,
-    afterAttach: () => codexProvider.prepareNativeSession(session, codexExecutionMode, { socketPath: daemon.socketPath }),
+    ...(session ? { afterAttach: () => codexProvider.prepareNativeSession(session, codexExecutionMode, { socketPath: daemon.socketPath }) } : {}),
   };
 }

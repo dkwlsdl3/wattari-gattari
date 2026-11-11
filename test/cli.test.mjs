@@ -100,6 +100,7 @@ test('host status exposes release information even when no provider can be disco
   assert.equal(typeof status.release.runningRevision, 'string');
   assert.ok(Array.isArray(status.release.docks));
   assert.equal(status.renameSession, true);
+  assert.equal(status.codexHistory, true);
 });
 
 test("CLI errors and JSON replies preserve exit codes and stdout/stderr separation", async () => {

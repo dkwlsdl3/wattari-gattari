@@ -109,12 +109,35 @@ test('F3 and F5 use the selected local Claude in the status Dock and reconnect w
     } });
   t.after(async () => { await screen.flush(); screen.terminal.dispose(); });
   await setImmediate(); await screen.flush();
-  assert.match(screen.frame(), /F3 Claude 과거 대화/);
+  assert.match(screen.frame(), /F3 과거 대화/);
   assert.match(screen.frame(), /F5 Claude CLI/);
   await f.press('f3'); await setImmediate();
   assert.equal(calls[0][0], 'history'); assert.equal(calls[0][1].cwd, session.cwd);
   await f.press('f5'); await setImmediate();
   assert.deepEqual(calls.slice(1), [['restart', session], ['command', resumed], ['open', resumed]]);
+});
+
+test('F3 opens Codex history from a Codex row or an empty Codex filter, and F5 stays Claude-only', async t => {
+  const opened = [];
+  const workspace = {
+    openCodexHistory: async ({ cwd }) => opened.push(cwd),
+    openClaudeHistory: async () => assert.fail('must not open Claude history'),
+    restartClaude: async () => assert.fail('must not restart a Codex session'),
+  };
+  const selected = dockFixture(t, { initialViewMode: 'status', workspace,
+    navigationStore: { load: () => ({ selectedKey: 'codex:local', collapsed: [], query: '', provider: null }), save() {} },
+  });
+  await setImmediate();
+  await selected.press('f3');
+  await selected.press('f5');
+  assert.deepEqual(opened, [selected.session.cwd]);
+  assert.match(selected.frame(), /F5는 재시작할 대화형 Claude CLI/);
+
+  const empty = dockFixture(t, { workspace, bridge: { discover: async () => ({ sessions: [], warnings: [] }) } });
+  await setImmediate();
+  await empty.press('tab', '', { shift: true });
+  await empty.press('f3');
+  assert.deepEqual(opened, [selected.session.cwd, empty.session.cwd]);
 });
 
 test('F3 and F5 target the owning remote PC and require its capability instead of acting locally', async t => {
@@ -136,6 +159,35 @@ test('F3 and F5 target the owning remote PC and require its capability instead o
   supported = false; await globalDock.refresh();
   await f.press('f5');
   assert.equal(opened.length, 2); assert.match(f.frame(), /Waga 업데이트가 필요/);
+});
+
+test('Codex F3 requires the remote PC capability and opens its picker once after connecting', async t => {
+  const opened = [];
+  const session = { id: 'codex:remote', provider: 'codex', cwd: '/remote/waga-proof-project', name: 'Remote Codex', status: 'idle' };
+  let supported = false;
+  const globalDock = new GlobalDock(config, { query: async () => ({ sessions: [session], warnings: [], claudeHistory: true, codexHistory: supported }) });
+  const f = dockFixture(t, { globalDock, initialViewMode: 'status', workspace: {
+    openRemoteHost: async (host, spec) => opened.push({ host: host.id, command: spec.args.at(-1) }),
+    openCodexHistory: async () => assert.fail('must not open local history for a remote row'),
+  } });
+  await setImmediate(); await f.press('tab'); await f.press('tab');
+  await f.press('f3');
+  assert.deepEqual(opened, []);
+  assert.match(f.frame(), /Waga 업데이트가 필요/);
+  supported = true; await globalDock.refresh();
+  await f.press('f3');
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].host, 'home');
+  assert.match(opened[0].command, /WAGA_CODEX_HISTORY=\/remote\/waga-proof-project/);
+  assert.doesNotMatch(opened[0].command, /WAGA_CLAUDE_HISTORY/);
+
+  const pickerCwds = [];
+  const remote = dockFixture(t, { remoteHost: 'Home', initialHistory: { provider: 'codex', cwd: session.cwd }, workspace: {
+    openCodexHistory: async ({ cwd }) => pickerCwds.push(cwd),
+  } });
+  await setImmediate();
+  await remote.press('r', '', { meta: true });
+  assert.deepEqual(pickerCwds, [session.cwd]);
 });
 
 test('a remote F5 request runs once by canonical ID despite saved selection, and missing targets never restart another row', async t => {

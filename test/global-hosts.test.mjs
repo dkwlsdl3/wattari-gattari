@@ -78,8 +78,8 @@ test("partial provider discovery remains explicitly partial rather than becoming
   assert.deepEqual(await queryHost(host, { run: async () => ({ stdout: JSON.stringify(summary) }) }), summary);
 });
 
-test("Claude recovery capabilities and exact remote actions survive SSH transport", async t => {
-  const summary = { sessions: [], warnings: [], claudeHistory: true, claudeRestart: true };
+test("History and Claude restart capabilities and exact remote actions survive SSH transport", async t => {
+  const summary = { sessions: [], warnings: [], claudeHistory: true, codexHistory: true, claudeRestart: true };
   assert.deepEqual(await queryHost(host, { run: async () => ({ stdout: JSON.stringify(summary) }) }), summary);
   const id = "claude:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
   const { execFileSync } = await import("node:child_process");
@@ -87,13 +87,20 @@ test("Claude recovery capabilities and exact remote actions survive SSH transpor
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "waga-proof-remote-resume-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const command = path.join(root, "Waga's probe");
-  fs.writeFileSync(command, `#!${process.execPath}\nconsole.log(JSON.stringify([process.env.WAGA_CLAUDE_HISTORY,process.env.WAGA_CLAUDE_RESTART]));\n`, { mode: 0o700 });
+  fs.writeFileSync(command, `#!${process.execPath}\nconsole.log(JSON.stringify([process.env.WAGA_CLAUDE_HISTORY,process.env.WAGA_CODEX_HISTORY,process.env.WAGA_CLAUDE_RESTART]));\n`, { mode: 0o700 });
   const probe = { ...host, command };
-  for (const action of [{ claudeHistory: "/tmp/waga-proof-a ' $(false)" }, { claudeHistory: "" }, { claudeRestart: id }]) {
+  const cwd = "/tmp/waga-proof-a ' $(false)";
+  for (const [action, expected] of [
+    [{ claudeHistory: cwd }, [cwd, null, null]],
+    [{ claudeHistory: "" }, ["1", null, null]],
+    [{ codexHistory: cwd }, [null, cwd, null]],
+    [{ codexHistory: "" }, [null, "1", null]],
+    [{ claudeRestart: id }, [null, null, id]],
+  ]) {
     const spec = remoteCommand(probe, { interactive: true, ...action });
     const result = JSON.parse(execFileSync("sh", ["-c", spec.args.at(-1)], { encoding: "utf8", env: {} }));
-    assert.deepEqual(result, [action.claudeHistory === "" ? "1" : action.claudeHistory ?? null, action.claudeRestart ?? null]);
+    assert.deepEqual(result, expected);
   }
-  for (const action of [{ claudeHistory: "relative" }, { claudeRestart: "codex:bad" }, { claudeHistory: "", claudeRestart: id }, { claudeRestart: id, sessionId: id }])
+  for (const action of [{ claudeHistory: "relative" }, { codexHistory: "relative" }, { claudeRestart: "codex:bad" }, { claudeHistory: "", claudeRestart: id }, { codexHistory: "", claudeHistory: "" }, { codexHistory: "", sessionId: id }, { claudeRestart: id, sessionId: id }])
     assert.throws(() => remoteCommand(host, action), { code: "INVALID_HOSTS" });
 });
