@@ -177,7 +177,24 @@ export class TmuxWorkspace {
         await this.#call(["switch-client", "-t", sessionName]);
         return { code: 0, mode };
       }
-      const result = await this.#launch([...prefix, "attach-session", ...(this.#env.WAGA_REMOTE_HOST ? ["-f", "ignore-size"] : []), "-t", sessionName], { env: this.#env, stdio: "inherit" });
+      const resizeOverview = async () => {
+        try {
+          await this.#call([...prefix, "resize-window", "-t", `${sessionName}:overview`,
+            "-x", String(process.stdout.columns), "-y", String(Math.max(1, process.stdout.rows - 1))]);
+        } catch (error) {
+          this.#eventLog.record("overview_resize_failed", { sessionName, code: error.code ?? null, message: error.message });
+        }
+      };
+      if (this.#env.WAGA_REMOTE_HOST && process.stdout.isTTY) {
+        await resizeOverview();
+        process.stdout.on("resize", resizeOverview);
+      }
+      let result;
+      try {
+        result = await this.#launch([...prefix, "attach-session", ...(this.#env.WAGA_REMOTE_HOST ? ["-f", "ignore-size"] : []), "-t", sessionName], { env: this.#env, stdio: "inherit" });
+      } finally {
+        process.stdout.off("resize", resizeOverview);
+      }
       await this.#call([...prefix, "kill-session", "-t", sessionName], { check: false });
       return { code: result.code, mode };
     } catch (error) {

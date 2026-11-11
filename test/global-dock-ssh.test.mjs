@@ -173,9 +173,11 @@ test("real SSH and nested tmux open a remote Dock, route Alt+G and preserve its 
   ownerClient = pty.spawn("tmux", ["-L", remoteSocket, "attach-session", "-t", nativeTarget], { cwd: root, env, name: "xterm-256color", cols: 150, rows: 40 });
   ownerClient.onData(() => {});
   await until(() => call(remoteSocket, "display-message", "-p", "-t", nativeTarget, "#{pane_width}"), "150", "the owning PC has its own larger native terminal");
+  await until(() => call(remoteSocket, "display-message", "-p", "-t", `${firstView}:overview`, "#{pane_width},#{pane_height}"), "120,33", "the remote Dock fits its own terminal while the owner uses a larger native window");
   const originalSize = await call(remoteSocket, "display-message", "-p", "-t", nativeTarget, "#{pane_width},#{pane_height}");
   client.resize(90, 25);
   await until(() => call(remoteSocket, "list-clients", "-t", firstView, "-F", "#{client_width}"), "90", "remote client received the new viewport");
+  await until(() => call(remoteSocket, "display-message", "-p", "-t", `${firstView}:overview`, "#{pane_width},#{pane_height}"), "90,23", "the remote Dock follows terminal resizing");
   client.write("resize-proof");
   await until(() => fs.readFileSync(path.join(root, "native-input"), "utf8"), `${typedInput}resize-proof`, "remote activity does not take ownership of the local viewport");
   assert.equal(await call(remoteSocket, "display-message", "-p", "-t", nativeTarget, "#{pane_width},#{pane_height}"), originalSize, "remote viewport does not resize a locally attached provider terminal");
@@ -231,6 +233,7 @@ test("real SSH and nested tmux open a remote Dock, route Alt+G and preserve its 
   assert.equal(editRequest.renameSessionId, session.id);
   assert.equal(editRequest.viewMode, 'status');
   assert.equal(await call(remoteSocket, 'display-message', '-p', '-t', renameView, '#{window_name}'), 'overview', 'F2 must not attach the native session');
+  assert.equal(await call(remoteSocket, 'display-message', '-p', '-t', `${renameView}:overview`, '#{pane_width},#{pane_height}'), '90,23', 'the F2 editor fits the terminal that requested the rename');
   client.write('\x15waga-proof-renamed\r');
   await until(() => fs.existsSync(path.join(root, 'renamed.json')), true, 'F2 directly opens the selected name editor');
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'renamed.json'), 'utf8')), {side:'remote',target:session.id,name:'waga-proof-renamed'});
