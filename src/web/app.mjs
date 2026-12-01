@@ -80,7 +80,11 @@ function renderSidebar() {
       line.dataset.id = row.id;
       const button = el("button", undefined, "session-choice"); button.dataset.sessionId = row.id; button.dataset.action = "select"; button.setAttribute("aria-current", String(row.id === directSessionId));
       button.title = `${row.name}
-${row.cwd}`; button.append(el("span", row.name, "session-name"), el("small", `${row.provider === "claude" ? `Claude${row.kind === "interactive" ? " CLI" : row.kind === "background" ? " BG" : ""}` : "Codex"} · ${nativeStates[row.status] ?? "상태 미확인"}`, `session-state state-${row.status}`));
+${row.cwd}`;
+      const providerName = row.provider === "claude" ? `Claude${row.kind === "interactive" ? " CLI" : row.kind === "background" ? " BG" : ""}` : "Codex";
+      const status = el("small", undefined, "session-state");
+      status.append(providerLabel(row.provider, providerName), " · ", el("span", nativeStates[row.status] ?? "상태 미확인", `state-${row.status}`));
+      button.append(el("span", row.name, "session-name"), status);
       button.addEventListener("click", () => { void selectSession(row.id); }); line.append(button);
       list.append(line);
     });
@@ -116,6 +120,11 @@ function resizeComposer() { const input = $("#message"); input.style.height = "a
 const pendingForSession = () => operations.get(activeKey());
 function el(tag, text, className) {
   const item = document.createElement(tag); if (text !== undefined) item.textContent = text; if (className) item.className = className; return item;
+}
+function providerLabel(provider, text) {
+  const label = el("span", text, "provider-label");
+  label.dataset.provider = provider;
+  return label;
 }
 function renderFormatted(node, text, format) {
   if (formattedText.get(node) === text) return;
@@ -321,8 +330,7 @@ async function refresh() {
     if (version === orderVersion && !moving) sessions = discovery.sessions;
     const usage = $("#provider-usage"); usage.replaceChildren();
     for (const row of discovery.usage ?? []) {
-      const item = el("span", row.label || `${row.provider === "claude" ? "Claude" : "Codex"} 사용량 미확인`);
-      item.dataset.provider = row.provider;
+      const item = providerLabel(row.provider, row.label || `${row.provider === "claude" ? "Claude" : "Codex"} 사용량 미확인`);
       item.title = row.observedAt ? `마지막 조회: ${new Date(row.observedAt).toLocaleString()}` : "아직 사용량을 받지 못했습니다.";
       usage.append(item);
     }
