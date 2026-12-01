@@ -7,7 +7,8 @@ import { formatCommand, formatMarkdown, formatToolOutput } from "./format.mjs";
 import { initThemeSettings } from "./theme.mjs";
 import { initImageEditor } from "./image-editor.mjs";
 const $ = selector => document.querySelector(selector);
-const nativeStates = { idle: "대기 중", working: "작업 중", "needs-input": "입력 대기", done: "완료", error: "오류", unavailable: "연결 불가" };
+const nativeStates = { "needs-input": "입력 대기", error: "오류", working: "작업 중", idle: "대기 중", done: "완료", unavailable: "연결 불가" };
+const sessionViewKey = "waga:session-view";
 let sessions = [], refreshing = false, ready = false;
 let createOperationId = "";
 let sending = false, activityTimer, streamWarning = "";
@@ -17,13 +18,16 @@ const histories = new Map(), drafts = new DraftStore(browserStorage);
 const operations = new Map();
 let orderVersion = 0, dragging = false;
 let sortables = [];
-let filter = "all", moving = false, actionTarget = "", sidebarKey = "";
+let filter = "all", moving = false, actionTarget = "", sidebarKey = "", sessionView = "project";
 const collapsed = new Set(), scrollPositions = new Map();
 const formattedText = new WeakMap();
 let attachmentPicker, uploading, attachmentFeedback;
 const pendingImages = new Map();
 const editableImageTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
-try { directSessionId = browserStorage.getItem("waga:selected-session") || ""; } catch {}
+try {
+  directSessionId = browserStorage.getItem("waga:selected-session") || "";
+  if (browserStorage.getItem(sessionViewKey) === "status") sessionView = "status";
+} catch {}
 function openControls() {
   const id = session()?.id;
   historyStream.sync(document.hidden ? null : session());
@@ -33,12 +37,16 @@ function visibleSessions() {
   const needle = $("#session-search").value.trim().toLocaleLowerCase();
   return sessions.filter(row => (filter === "all" || row.status === filter) && `${row.name} ${row.workspace} ${row.provider}`.toLocaleLowerCase().includes(needle));
 }
+function showSessionSidebar(open) {
+  document.body.classList.toggle("sessions-open", open);
+  $("#toggle-sessions").setAttribute("aria-expanded", String(open));
+}
 async function selectSession(id) {
   if (directSessionId === id) return;
   scrollPositions.set(previewIdentity, $("#messages").scrollTop);
   directSessionId = id;
   try { browserStorage.setItem("waga:selected-session", id); } catch {}
-  document.body.classList.remove("sessions-open"); $("#toggle-sessions").setAttribute("aria-expanded", "false");
+  showSessionSidebar(false);
   notice(); render();
   openControls();
   await loadHistory();
@@ -62,21 +70,53 @@ async function placeSession(id, targetId, position) {
   catch (error) { sessions = previous; notice(`순서 저장 실패: ${error.message}`); }
   finally { moving = false; renderSidebar(); }
 }
+const workspaceName = workspace => workspace.split("/").filter(Boolean).at(-1) || "/";
+function setSessionView(view) {
+  if (view === sessionView || dragging) return;
+  sessionView = view;
+  if (view === "project") collapsed.delete(session()?.workspace);
+  try { browserStorage.setItem(sessionViewKey, view); } catch {}
+  renderSidebar();
+  $("#session-list .selected")?.scrollIntoView({ block: "nearest" });
+}
 function renderSidebar() {
   if (dragging) return;
-  const rows = visibleSessions(), key = JSON.stringify([rows, directSessionId, moving, [...collapsed]]);
+  const byStatus = sessionView === "status";
+  const rows = visibleSessions(), key = JSON.stringify([rows, directSessionId, moving, [...collapsed], sessionView]);
   if (key === sidebarKey) return; sidebarKey = key;
-  const nav = $("#session-list"), groups = new Map();
-  for (const row of rows) { if (!groups.has(row.workspace)) groups.set(row.workspace, []); groups.get(row.workspace).push(row); }
+  for (const button of $("#session-view").querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.view === sessionView));
+  }
+  $("#session-order-help").hidden = byStatus;
+  const nav = $("#session-list"), groups = new Map(byStatus ? Object.keys(nativeStates).map(status => [status, []]) : []);
+  nav.dataset.view = sessionView;
+  for (const row of rows) {
+    const status = Object.hasOwn(nativeStates, row.status) ? row.status : "unavailable";
+    const group = byStatus ? status : row.workspace;
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(row);
+  }
   const focused = document.activeElement?.dataset, focusId = focused?.sessionId, focusAction = focused?.action;
   const top = nav.scrollTop;
   for (const sortable of sortables) sortable.destroy(); sortables = [];
   nav.replaceChildren();
-  for (const [workspace, items] of groups) {
-    const group = el("section", undefined, "session-group"), heading = el("button", undefined, "project-heading");
-    const closed = collapsed.has(workspace); heading.setAttribute("aria-expanded", String(!closed)); heading.title = workspace;
-    heading.append(el("span", `${closed ? "▸" : "▾"} ${workspace.split("/").filter(Boolean).at(-1) || "/"}`), el("small", String(items.length)));
-    heading.addEventListener("click", () => { if (closed) collapsed.delete(workspace); else collapsed.add(workspace); renderSidebar(); }); group.append(heading);
+  for (const [groupKey, items] of groups) {
+    if (!items.length) continue;
+    const group = el("section", undefined, "session-group");
+    const closed = !byStatus && collapsed.has(groupKey);
+    const count = el("small", String(items.length));
+    if (byStatus) {
+      const heading = el("h2", undefined, "status-heading");
+      heading.append(el("span", groupKey === "unavailable" ? "연결 불가·미확인" : nativeStates[groupKey], `state-${groupKey}`), count);
+      group.append(heading);
+    } else {
+      const heading = el("button", undefined, "project-heading");
+      heading.setAttribute("aria-expanded", String(!closed));
+      heading.title = groupKey;
+      heading.append(el("span", `${closed ? "▸" : "▾"} ${workspaceName(groupKey)}`), count);
+      heading.addEventListener("click", () => { if (closed) collapsed.delete(groupKey); else collapsed.add(groupKey); renderSidebar(); });
+      group.append(heading);
+    }
     const list = el("div", undefined, "session-rows"); group.append(list);
     if (!closed) items.forEach(row => {
       const line = el("div", undefined, `session-row${row.id === directSessionId ? " selected" : ""}`);
@@ -86,13 +126,17 @@ function renderSidebar() {
 ${row.cwd}`;
       const providerName = row.provider === "claude" ? `Claude${row.kind === "interactive" ? " CLI" : row.kind === "background" ? " BG" : ""}` : "Codex";
       const status = el("small", undefined, "session-state");
-      status.append(providerLabel(row.provider, providerName), " · ", el("span", nativeStates[row.status] ?? "상태 미확인", `state-${row.status}`));
+      const context = byStatus
+        ? el("span", workspaceName(row.workspace), "session-project")
+        : el("span", nativeStates[row.status] ?? "상태 미확인", `state-${row.status}`);
+      if (byStatus) context.title = row.workspace;
+      status.append(providerLabel(row.provider, providerName), " · ", context);
       button.append(el("span", row.name, "session-name"), status);
       button.addEventListener("click", () => { void selectSession(row.id); }); line.append(button);
       list.append(line);
     });
-    if (!closed) sortables.push(new Sortable(list, {
-      group: { name: workspace, pull: false, put: false }, draggable: ".session-row", disabled: moving,
+    if (!byStatus && !closed) sortables.push(new Sortable(list, {
+      group: { name: groupKey, pull: false, put: false }, draggable: ".session-row", disabled: moving,
       animation: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 150,
       delay: 200, delayOnTouchOnly: true, touchStartThreshold: 5,
       ghostClass: "session-placeholder", chosenClass: "session-chosen", dragClass: "session-dragging",
@@ -409,14 +453,25 @@ async function refresh() {
 }
 document.querySelectorAll("[data-close]").forEach(button => button.addEventListener("click", () => $(`#${button.dataset.close}`).close()));
 $("#session-search").addEventListener("input", renderSidebar);
+for (const button of $("#session-view").querySelectorAll("button")) {
+  button.addEventListener("click", () => setSessionView(button.dataset.view));
+}
+document.addEventListener("keydown", event => {
+  if (event.defaultPrevented || event.repeat || event.isComposing || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.code !== "KeyV" && !["v", "ㅍ"].includes(event.key.toLowerCase())) return;
+  if (document.querySelector("dialog[open]") || event.target.closest?.("#native-fallback")) return;
+  event.preventDefault();
+  if (matchMedia("(max-width: 800px)").matches) showSessionSidebar(true);
+  setSessionView(sessionView === "project" ? "status" : "project");
+});
 $("#session-filters").addEventListener("click", event => {
   const value = event.target.dataset.filter; if (!value) return; filter = value;
   for (const button of $("#session-filters").children) button.setAttribute("aria-pressed", String(button.dataset.filter === filter)); renderSidebar();
 });
 $("#session-list").addEventListener("keydown", event => {
-  if (event.shiftKey && ["ArrowUp", "ArrowDown"].includes(event.key)) { const id = event.target.dataset.sessionId; if (id) { event.preventDefault(); void moveSession(id, event.key === "ArrowUp" ? "up" : "down"); } }
+  if (sessionView === "project" && event.shiftKey && ["ArrowUp", "ArrowDown"].includes(event.key)) { const id = event.target.dataset.sessionId; if (id) { event.preventDefault(); void moveSession(id, event.key === "ArrowUp" ? "up" : "down"); } }
 });
-$("#toggle-sessions").addEventListener("click", () => { const open = document.body.classList.toggle("sessions-open"); $("#toggle-sessions").setAttribute("aria-expanded", String(open)); });
+$("#toggle-sessions").addEventListener("click", () => showSessionSidebar(!document.body.classList.contains("sessions-open")));
 const historyStream = initHistoryStream({ onPage(identity, page) {
   if (streamWarning && $("#notice").textContent === streamWarning) notice();
   streamWarning = "";
