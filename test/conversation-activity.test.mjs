@@ -21,10 +21,23 @@ test("real Codex command items appear inline and changing output replaces the sa
   const entry = fixture.records.find(row => row.item.type === "commandExecution");
   const result = codexConversationItem(entry, "fallback", true);
   assert.equal(result.role, "activity"); assert.equal(result.state, "completed"); assert.ok(result.text);
+  assert.equal(result.kind, "command");
   const active = codexConversationItem({ ...entry, completedAtMs: null, item: { ...entry.item, status: "inProgress", exitCode: null, aggregatedOutput: "first" } }, "fallback", true);
   assert.equal(active.state, "running");
   assert.equal(mergeHistoryMessages([active], [result]).length, 1);
   assert.equal(codexConversationItem(entry, "fallback"), null);
+});
+
+test("Codex hook prompt fragments are shown in the conversation without becoming tool calls", () => {
+  const entry = { turnId: "turn", item: { type: "hookPrompt", id: "hook", fragments: [
+    { hookRunId: "one", text: "Response needs a verification result." },
+    { hookRunId: "two", text: "Include the last verified step." },
+  ] } };
+  assert.equal(codexConversationItem(entry, "fallback"), null);
+  assert.deepEqual(codexConversationItem(entry, "fallback", true), {
+    id: "hook", turnId: "turn", role: "hook",
+    text: "Response needs a verification result.\nInclude the last verified step.",
+  });
 });
 
 test("native conversation timestamps survive normalization without substituting collection time", async () => {

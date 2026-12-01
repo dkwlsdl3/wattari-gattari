@@ -3,6 +3,7 @@ import { initTerminal } from "./terminal.mjs";
 import { DraftStore } from "./drafts.mjs";
 import { conversationItems, mergeMessages } from "./conversation.mjs";
 import { initHistoryStream } from "./history-stream.mjs";
+import { formatCommand, formatMarkdown, formatToolOutput } from "./format.mjs";
 const $ = selector => document.querySelector(selector);
 const nativeStates = { idle: "대기 중", working: "작업 중", "needs-input": "입력 대기", done: "완료", error: "오류", unavailable: "연결 불가" };
 let sessions = [], refreshing = false, ready = false;
@@ -16,6 +17,7 @@ let orderVersion = 0, dragging = false;
 let sortables = [];
 let filter = "all", moving = false, actionTarget = "", sidebarKey = "";
 const collapsed = new Set(), scrollPositions = new Map();
+const formattedText = new WeakMap();
 let attachmentPicker, uploading, attachmentFeedback;
 try { directSessionId = browserStorage.getItem("waga:selected-session") || ""; } catch {}
 function openControls() {
@@ -113,6 +115,11 @@ function resizeComposer() { const input = $("#message"); input.style.height = "a
 const pendingForSession = () => operations.get(activeKey());
 function el(tag, text, className) {
   const item = document.createElement(tag); if (text !== undefined) item.textContent = text; if (className) item.className = className; return item;
+}
+function renderFormatted(node, text, format) {
+  if (formattedText.get(node) === text) return;
+  node.innerHTML = format(text);
+  formattedText.set(node, text);
 }
 function notice(message = "") { $("#notice").textContent = message; $("#notice").hidden = !message; }
 async function api(route, value) {
@@ -238,24 +245,39 @@ function renderConversation() {
     let bubble = existing.get(id);
     if (!bubble) {
       bubble = el("article", undefined, `bubble ${item.role}`); bubble.dataset.messageId = id;
-      if (item.role === "activity") {
+      if (item.role === "hook") {
+        bubble.classList.add("hook-message");
+        bubble.append(el("small", item.label), el("pre"));
+      } else if (item.role === "activity") {
         const details = el("details"), summary = el("summary"), output = el("pre");
+        summary.append(el("span", "", "activity-label"), el("code", "", "activity-command"));
         details.append(summary, output); bubble.append(details, el("p", "", "activity-preview"));
-      } else bubble.append(el("small", item.label), el("p", ""));
+      } else bubble.append(el("small", item.label), el(item.role === "assistant" ? "div" : "p", "", "message-copy"));
     }
-    if (item.role === "activity") {
-      const label = `${item.state === "running" ? "실행 중" : item.state === "error" ? "오류" : "완료"} · ${item.label} · ${item.text.slice(0, 160)}`;
-      const summary = bubble.querySelector("summary"), output = bubble.querySelector("pre");
-      if (summary.textContent !== label) summary.textContent = label;
-      const body = `${item.text}${item.output ? `\n\n${item.output}` : ""}`;
-      if (output.textContent !== body) output.textContent = body;
+    if (item.role === "hook") {
+      const message = bubble.querySelector("pre");
+      if (message.textContent !== item.text) message.textContent = item.text;
+    } else if (item.role === "activity") {
+      const toolState = item.state === "running" ? "실행 중" : item.state === "error" ? "오류" : "완료";
+      const label = `${toolState} · ${item.label}`;
+      const caption = bubble.querySelector(".activity-label");
+      if (caption.textContent !== label) caption.textContent = label;
+      const command = bubble.querySelector(".activity-command");
+      if (item.kind === "command") renderFormatted(command, item.command ?? item.text, formatCommand);
+      else if (command.textContent !== item.text) command.textContent = item.text;
+      command.hidden = !command.textContent || command.textContent === item.label;
+      const output = bubble.querySelector("pre");
+      output.hidden = !item.output;
+      renderFormatted(output, item.output ?? "", formatToolOutput);
       const preview = bubble.querySelector(".activity-preview");
       const excerpt = item.state === "running" ? (item.output || "").trim().slice(-240) : "";
       if (preview.textContent !== excerpt) preview.textContent = excerpt;
       preview.hidden = !excerpt;
       bubble.dataset.state = item.state;
-    } else if (bubble.querySelector("p").textContent !== item.text) bubble.querySelector("p").textContent = item.text;
-    if (item.role !== "activity") {
+    } else {
+      const message = bubble.querySelector(".message-copy");
+      if (item.role === "assistant") renderFormatted(message, item.text, formatMarkdown);
+      else if (message.textContent !== item.text) message.textContent = item.text;
       const label = bubble.querySelector(":scope > small");
       const caption = `${item.label}${validTime ? ` · ${timestamp.toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hour12: false })}` : ""}`;
       if (label.textContent !== caption) label.textContent = caption;

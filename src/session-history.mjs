@@ -1,6 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
 
-// Native structured text only; tool results and reasoning stay outside the conversation.
+// Remove terminal control sequences before displaying native record text.
 export function historyText(content) {
   const value = typeof content === "string" ? content : Array.isArray(content)
     ? content.filter(block => block?.type === "text" && typeof block.text === "string").map(block => block.text).join("\n") : "";
@@ -29,6 +29,7 @@ export function claudeConversationRecord(row, session, offset) {
     if (row.type === "assistant" && block.type === "tool_use" && block.id) {
       const input = block.input ?? {};
       return [{ id: `tool:${block.id}`, role: "activity", tool: block.name,
+        ...(block.name === "Bash" && typeof input.command === "string" ? { kind: "command", command: bounded(input.command) } : {}),
         ...(typeof row.timestamp === "string" && Number.isFinite(Date.parse(row.timestamp)) ? { timestamp: row.timestamp } : {}),
         text: bounded(input.description || input.command || input.file_path || input.query || block.name), state: "running" }];
     }
@@ -50,11 +51,17 @@ export function codexConversationItem(entry, fallbackId, activities = false) {
     return text ? { ...common, role: item.type === "userMessage" ? "user" : "assistant", text } : null;
   }
   if (!activities) return null;
+  if (item.type === "hookPrompt") {
+    if (!Array.isArray(item.fragments)) return null;
+    const text = bounded(item.fragments.filter(fragment => typeof fragment?.text === "string").map(fragment => fragment.text).join("\n"));
+    return text ? { ...common, role: "hook", text } : null;
+  }
   const labels = { commandExecution: "명령 실행", fileChange: "파일 변경", mcpToolCall: "도구 호출", webSearch: "웹 검색", collabAgentToolCall: "에이전트 호출" };
   if (!labels[item.type]) return null;
   const state = ["failed", "declined"].includes(item.status) || (Number.isInteger(item.exitCode) && item.exitCode !== 0)
     ? "error" : item.status === "completed" || entry.completedAtMs != null ? "completed" : "running";
   return { ...common, role: "activity", tool: labels[item.type], state,
+    ...(item.type === "commandExecution" ? { kind: "command" } : {}),
     text: bounded(item.command || item.tool || item.query || item.changes?.map(change => change.path).join("\n") || labels[item.type]),
     output: bounded(item.aggregatedOutput ?? "") };
 }

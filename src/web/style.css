@@ -37,16 +37,37 @@ main{width:100%;flex:1;min-height:0;display:grid;grid-template-columns:290px min
 .session-actions{display:flex;gap:6px;flex-shrink:0}.session-actions button{font-size:11px;background:transparent;padding:7px 10px}
 #detail{display:flex;flex-direction:column;flex:1;min-height:0;position:relative}
 .messages{flex:1;min-height:90px;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:28px max(24px,calc((100% - 860px)/2)) 24px}
-.bubble{margin:0 0 25px;font-size:14px;line-height:1.85;overflow-wrap:anywhere;max-width:100%}
+.bubble{margin:0 0 23px;font-size:15px;line-height:1.75;overflow-wrap:anywhere;max-width:100%}
 .bubble>small{display:block;font-size:11px;color:var(--muted);margin-bottom:8px}.bubble p{white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
 .bubble.user{color:#aebfe2;background:#252b3f;border:1px solid #3a425c;border-radius:14px 14px 3px 14px;padding:14px 18px;margin-left:auto;max-width:88%}
 .bubble.assistant{padding:8px 0}.conversation-day{display:flex;align-items:center;gap:16px;color:var(--muted);font-size:11px;margin:12px 0 26px;white-space:nowrap}
 .conversation-day:before,.conversation-day:after{content:"";height:1px;background:var(--line);flex:1}.conversation-empty{color:var(--muted);font-size:13px;padding:8vh 12px;text-align:center}
-.bubble.activity{margin:6px 0;color:var(--muted);font-size:12px}.bubble.activity summary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 0}
-.bubble.activity[data-state=running] summary{color:var(--accent)}.bubble.activity[data-state=error] summary{color:var(--alert)}
-.bubble.activity pre{max-height:300px;overflow:auto;margin:6px 0 12px;padding:12px;color:var(--success);background:var(--panel);border:1px solid var(--line);border-radius:6px}
-.bubble.activity .activity-preview{margin:0 0 8px 12px;color:var(--success);white-space:pre-wrap}
+.message-copy p{white-space:normal}
+.message-copy>*+*,.message-copy p+p{margin-top:.8em}
+.message-copy strong{color:var(--alert);font-weight:650}
+.message-copy a{color:var(--accent);text-underline-offset:.2em}
+.message-copy :not(pre)>code{color:var(--success);font-size:.93em}
+.message-copy :is(pre,blockquote){margin-left:0;margin-right:0}
+.message-copy blockquote{border-left:2px solid var(--line);padding-left:12px;color:var(--muted)}
+.message-copy table{border-collapse:collapse;display:block;overflow:auto}
+.message-copy :is(th,td){border:1px solid var(--line);padding:4px 8px;text-align:left}
+.bubble.activity{margin:8px 0;color:var(--muted);font-size:13px}
+.bubble.activity summary{font-size:inherit;line-height:1.5;padding:4px 0}
+.bubble.activity[data-state=running] .activity-label{color:var(--accent)}
+.bubble.activity[data-state=error] .activity-label{color:var(--alert)}
+.activity-command{display:block;margin:3px 0 0 13px;color:var(--accent);white-space:pre-wrap;overflow-wrap:anywhere}
+.bubble.activity details:not([open]) .activity-command{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.message-copy pre,.bubble.activity pre{max-height:300px;overflow:auto;padding:12px;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:6px}
+.bubble.activity pre{margin:6px 0 12px}
+.bubble.activity .activity-preview{margin:0 0 8px 13px;color:var(--text);white-space:pre-wrap}
 .bubble.activity details[open]+.activity-preview{display:none}
+.bubble.hook-message{margin:12px 0;padding:4px 0 4px 11px;border-left:2px solid var(--alert)}
+.bubble.hook-message>small{color:var(--alert);font-size:12px;margin:0 0 4px}
+.bubble.hook-message pre{max-height:300px;overflow:auto;margin:0;padding:0;color:var(--muted)}
+.hljs-string,.hljs-number,.hljs-regexp,.hljs-literal{color:var(--success)}
+.hljs-keyword,.hljs-built_in,.hljs-operator{color:var(--alert)}
+.hljs-attr,.hljs-variable,.hljs-title{color:var(--accent)}
+.hljs-comment,.hljs-punctuation{color:var(--muted)}
 .conversation-status{margin:12px 0 0;padding:4px 0 4px 10px;border-left:2px solid currentColor;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .conversation-status[data-state=working]{color:var(--accent)}
 .conversation-status[data-state=needs-input],.conversation-status[data-state=error]{color:var(--alert)}

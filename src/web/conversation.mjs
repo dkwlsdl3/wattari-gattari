@@ -19,7 +19,10 @@ export function conversationItems({ history, preview, records = [], inputs = new
   const items = [];
   const tracked = [...exchanges.values()];
   if (history) {
-    for (const row of history) items.push({ ...row, label: row.role === "activity" ? row.tool || "도구 실행" : row.role === "user" ? "나" : "응답", text: row.role === "assistant" ? readableReply(row.text) : row.text || row.tool || "도구 실행" });
+    for (const row of history) {
+      const label = row.role === "activity" ? row.tool || "도구 실행" : { user: "나", hook: "훅 메시지" }[row.role] ?? "응답";
+      items.push({ ...row, label, text: row.role === "assistant" ? readableReply(row.text) : row.text || label });
+    }
     for (const record of tracked) {
       const represented = (role, text) => history.some(row => row.role === role && (record.turnId ? row.turnId === record.turnId : row.text.trim() === text.trim()));
       if (record.input && !represented("user", record.input)) items.push({ role: "user", text: record.input, label: "나" });

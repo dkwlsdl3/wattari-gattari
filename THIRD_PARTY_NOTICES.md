@@ -22,3 +22,9 @@ its headless package 6.0.0, FitAddon 0.11.0, and node-pty 1.1.0:
 - https://github.com/xtermjs/xterm.js — Copyright (c) The xterm.js authors, MIT License
 - https://github.com/microsoft/node-pty — Copyright (c) Microsoft Corporation, MIT License
 - Full license texts are included in the installed packages.
+
+The web conversation uses markdown-it 15.0.3 and Highlight.js browser assets 11.12.0:
+
+- https://github.com/markdown-it/markdown-it — MIT License
+- https://github.com/highlightjs/highlight.js — BSD 3-Clause License
+- Full license texts are included in the installed packages.
