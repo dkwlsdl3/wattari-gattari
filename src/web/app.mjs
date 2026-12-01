@@ -148,12 +148,40 @@ function renderNativeInput() {
   }
   controls.syncInput();
 }
+function attachmentMessage(text, files) {
+  const parts = files.map(file => file.path);
+  if (text.trim()) parts.unshift(text);
+  return parts.join("\n");
+}
 function renderAttachment() {
+  const key = recipientKey(), input = $("#message"), status = $("#attachment-status");
+  const text = attachmentMessage(input.value, drafts.getFiles(key));
+  const tooLong = text.length > input.maxLength;
   $("#attach").disabled = !session() || sending || Boolean(uploading);
-  const status = $("#attachment-status"), key = recipientKey();
-  $("#send").disabled = !session() || sending || uploading === key || !$("#message").value.trim();
-  status.textContent = uploading === key ? "파일 저장 중…" : attachmentFeedback?.key === key ? attachmentFeedback.message : "";
+  $("#send").disabled = !session() || sending || uploading === key || !text || tooLong;
+  for (const button of $("#draft-attachments").querySelectorAll("button")) button.disabled = sending;
+  status.textContent = uploading === key ? "파일 저장 중…" : tooLong ? "첨부를 포함한 메시지가 16,000자를 넘습니다."
+    : attachmentFeedback?.key === key ? attachmentFeedback.message : "";
   status.hidden = !status.textContent;
+}
+function renderAttachmentList() {
+  const list = $("#draft-attachments"), key = recipientKey(), files = drafts.getFiles(key);
+  list.replaceChildren(...files.map(file => {
+    const item = el("li"), name = el("span", file.name), remove = el("button", "×");
+    name.title = file.name;
+    remove.type = "button";
+    remove.setAttribute("aria-label", `${file.name} 첨부 제거`);
+    remove.onclick = () => {
+      if (sending || key !== recipientKey()) return;
+      drafts.setFiles(key, drafts.getFiles(key).filter(row => row.path !== file.path));
+      renderAttachmentList();
+      renderAttachment();
+      $("#message").focus({ preventScroll: true });
+    };
+    item.append(name, remove);
+    return item;
+  }));
+  list.hidden = !files.length;
 }
 function renderDetail() {
   controls.sync(directSessionId);
@@ -161,6 +189,7 @@ function renderDetail() {
   if (composerRecipient !== recipientKey()) {
     if (composerRecipient) drafts.set(composerRecipient, $("#message").value);
     composerRecipient = recipientKey(); $("#message").value = drafts.get(composerRecipient) ?? "";
+    renderAttachmentList();
   }
   $("#message").disabled = !session();
   resizeComposer();
@@ -377,34 +406,29 @@ new ResizeObserver(() => {
 }).observe($("#messages"));
 $("#latest-messages").onclick = () => { $("#messages").scrollTop = $("#messages").scrollHeight; $("#latest-messages").hidden = true; };
 function attachmentTarget() {
-  return session() ? { id: session().id, key: recipientKey() } : null;
+  const selected = session();
+  return selected ? { id: selected.id, key: recipientKey() } : null;
 }
-async function saveAttachment(file, target) {
-  if (!file || !target || uploading || sending) return;
+async function saveAttachments(files, target) {
+  if (!files.length || !target || uploading || sending) return;
   const { id, key } = target;
   uploading = key;
   attachmentFeedback = undefined;
   renderAttachment();
   try {
-    const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/attachments?${new URLSearchParams({ name: file.name })}`, {
-      method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error?.message ?? "파일을 저장하지 못했습니다.");
-    const input = $("#message");
-    const active = key === composerRecipient;
-    const draft = active ? input.value : drafts.get(key) ?? "";
-    const value = `${draft}${draft && !/\s$/.test(draft) ? "\n" : ""}${result.path}`;
-    if (value.length > input.maxLength) throw new Error(`입력 길이 제한으로 파일 경로를 추가하지 못했습니다. 저장 경로: ${result.path}`);
-    if (active) {
-      input.value = value;
-      input.dispatchEvent(new Event("input"));
-    } else drafts.set(key, value);
-    attachmentFeedback = { key, message: "파일 경로를 초안에 추가했습니다." };
+    for (const file of files) {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/attachments?${new URLSearchParams({ name: file.name })}`, {
+        method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error?.message ?? "파일을 저장하지 못했습니다.");
+      drafts.setFiles(key, [...drafts.getFiles(key), { name: file.name, path: result.path }]);
+    }
   } catch (error) {
     attachmentFeedback = { key, message: error.message };
   } finally {
     uploading = undefined;
+    if (key === composerRecipient) renderAttachmentList();
     renderAttachment();
   }
 }
@@ -413,16 +437,25 @@ $("#attach").onclick = () => {
   $("#attachment-file").click();
 };
 $("#attachment-file").onchange = event => {
-  void saveAttachment(event.target.files[0], attachmentPicker);
+  void saveAttachments([...event.target.files], attachmentPicker);
   event.target.value = "";
   attachmentPicker = undefined;
 };
 $("#message").addEventListener("paste", event => {
-  const files = event.clipboardData?.files;
-  if (files?.length === 1 && files[0].type.startsWith("image/") && session() && !uploading && !sending) {
+  const files = [...(event.clipboardData?.files ?? [])].filter(file => file.type.startsWith("image/"));
+  if (files.length && session() && !uploading && !sending) {
     event.preventDefault();
-    void saveAttachment(files[0], attachmentTarget());
+    void saveAttachments(files, attachmentTarget());
   }
+});
+$("#query-form").addEventListener("dragover", event => {
+  if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+});
+$("#query-form").addEventListener("drop", event => {
+  const files = [...event.dataTransfer.files];
+  if (!files.length) return;
+  event.preventDefault();
+  void saveAttachments(files, attachmentTarget());
 });
 $("#message").addEventListener("input", () => { resizeComposer(); drafts.set(recipientKey(), $("#message").value); renderAttachment(); });
 $("#message").addEventListener("keydown", event => {
@@ -431,12 +464,15 @@ $("#message").addEventListener("keydown", event => {
 $("#query-form").addEventListener("submit", async event => {
   event.preventDefault();
   if ($("#send").disabled) return;
-  const text = $("#message").value, recipient = recipientKey();
+  const input = $("#message"), text = input.value, recipient = recipientKey();
+  const message = attachmentMessage(text, drafts.getFiles(recipient));
   sending = true; renderDetail();
   try {
-    await controls.sendText(text);
+    await controls.sendText(message);
+    drafts.setFiles(recipient, []);
     if (recipient === recipientKey()) {
-      if ($("#message").value === text) { $("#message").value = ""; drafts.delete(recipient); }
+      if (input.value === text) { input.value = ""; drafts.delete(recipient); }
+      renderAttachmentList();
     } else if (drafts.get(recipient) === text) drafts.delete(recipient);
   } catch (error) { notice(error.message); }
   finally { sending = false; renderDetail(); }
