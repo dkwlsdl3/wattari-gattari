@@ -1,6 +1,7 @@
 :root{
   color-scheme:dark;
-  --bg:#1a1b26;--panel:#202230;--muted:#969ec0;--text:#c0caf5;--accent:#97adda;--success:#a9bf98;--alert:#d99caa;
+  --bg:#1a1b26;--panel:#202230;--muted:#969ec0;--text:#a9b1d6;--accent:#97adda;--success:#a9bf98;--alert:#d99caa;
+  --emphasis:color-mix(in srgb,var(--text) 82%,var(--alert));
   --line:color-mix(in srgb,var(--text) 16%,var(--panel));
   --control:color-mix(in srgb,var(--text) 6%,var(--panel));
   --hover:color-mix(in srgb,var(--text) 11%,var(--panel));
@@ -57,7 +58,7 @@ main{width:100%;flex:1;min-height:0;display:grid;grid-template-columns:290px min
 .conversation-day:before,.conversation-day:after{content:"";height:1px;background:var(--line);flex:1}.conversation-empty{color:var(--muted);font-size:13px;padding:8vh 12px;text-align:center}
 .message-copy p{white-space:normal}
 .message-copy>*+*,.message-copy p+p{margin-top:.8em}
-.message-copy strong{color:var(--alert);font-weight:650}
+.message-copy strong{color:var(--emphasis);font-weight:650}
 .message-copy a{color:var(--accent);text-underline-offset:.2em}
 .message-copy :not(pre)>code{color:var(--success);font-size:.93em}
 .message-copy :is(pre,blockquote){margin-left:0;margin-right:0}
@@ -142,7 +143,7 @@ dialog input,dialog textarea,dialog select{width:100%}.actions{display:flex;just
 .theme-selection a,.theme-link{color:var(--accent);text-underline-offset:3px;font-size:12px}
 .theme-link{text-decoration:underline}
 .theme-preview{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:16px 0;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px}
-.theme-preview strong{color:var(--alert)}.theme-preview code{color:var(--success)}
+.theme-preview strong{color:var(--emphasis)}.theme-preview code{color:var(--success)}
 #theme-colors{display:grid;gap:7px}
 .theme-color{display:grid;grid-template-columns:minmax(0,1fr) 42px 91px;align-items:center;gap:8px}
 .theme-color label{margin:0;color:var(--text)}

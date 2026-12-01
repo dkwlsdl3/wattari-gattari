@@ -88,8 +88,12 @@
         <h2 id="theme-heading">웹 설정</h2>
         <div class="theme-selection">
           <label for="theme-preset">테마</label>
-          <select id="theme-preset"></select>
-          <a id="theme-source" target="_blank" rel="noopener noreferrer">공식 팔레트</a>
+          <select id="theme-preset">
+            <optgroup id="theme-group-dark" label="어두운 테마"></optgroup>
+            <optgroup id="theme-group-light" label="밝은 테마"></optgroup>
+            <optgroup id="theme-group-product" label="개발 도구"></optgroup>
+          </select>
+          <a id="theme-source" target="_blank" rel="noopener noreferrer">색상 출처</a>
         </div>
         <div class="theme-preview" aria-label="테마 미리보기">
           <span>대화 본문</span><strong>강조</strong><code>코드</code><span class="theme-link">링크</span>
