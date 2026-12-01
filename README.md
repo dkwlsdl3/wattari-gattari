@@ -125,34 +125,20 @@ Run `waga serve [--port 4317] [--cwd PATH]` and open its printed login link.
 The server binds only to `127.0.0.1`, authenticates with a fresh secret link and an
 HttpOnly, SameSite cookie, and rejects cross-origin mutations. It shares native
 discovery, bounded latest-message previews, `ask`, and request recovery with the CLI.
-New work uses provider defaults in the configured directory without calling LLR.
-The default conversation view lets users select a session and send instructions without
-registering a workflow. Every browser message is native user input for file edits and commands
-without overriding the session's approval or sandbox settings. Only inter-session messages
-use the untrusted peer contract; there is no transport selector. Claude and Codex share one
-conversation composer, including input during work. Native approval choices appear as inline
-buttons; unrecognized questions retain inline native input, without a separate control dialog.
+New sessions use provider defaults in the selected directory. Select a native session
+to read and send messages directly through its composer, including while it is working.
+The session list supports search, filtering, reordering, renaming, archiving, and copying
+a CLI connection command. Recognized native permission prompts have inline choices.
+Other prompts can open the original native terminal inline.
 
-The **실행 흐름** view automatically collects tool calls and results for every active session
-visible in dock, using Claude's local JSONL and Codex's official App Server. Explicitly linked
-subagents are collected too. No file import or provider configuration is needed. A returned
-tool call is never classified as a passing check. Runs started by `waga run workflow.json`
-also display declared dependencies, checks, independent reviews and retries.
-See [record format and proof boundaries](docs/web-executions.md).
-The **세션 대화** view provides the stage and conversation features below.
+The selected session's recorded replies, partial updates, and expandable tool output
+appear in the conversation as the provider records them. History refreshes over SSE
+with polling fallback. Scroll up to load older messages and keep your place.
+Drafts persist per session. Enter sends after IME composition, and Shift+Enter inserts
+a newline. Closing or hiding the browser leaves the native session running. Unconfirmed
+input is not resent automatically.
 
-Select a native session once and send user instructions. Manual work-group selectors,
-stage assignment, and fixed five-stage forms are not part of the web UI.
-The conversation reads native history in chronological pages; scrolling upward loads older
-messages while preserving the viewport. It does not replace history with a latest-reply preview
-or truncate normal messages to 4,000 characters. Codex uses native item cursors; Claude uses
-bounded read-only JSONL scanning. Tool results and reasoning are excluded from the conversation.
-Native history is not copied into Waga storage. Drafts persist per native recipient in localStorage.
-Enter sends; Shift+Enter inserts a newline. Hidden tabs do not refresh.
-
-Closing the browser does not cancel work. A failed network request is never automatically
-resent; inspect answer recovery or "waga result" before submitting again. Duplicate operation IDs
-are deduplicated within the running server's latest 100 jobs, not across restarts.
+Workflow plans and isolated runs are available through [the CLI](docs/web-executions.md#로컬-워크플로-실행).
 
 See the [user service template](integrations/waga-web.service.example) for optional
 background operation. Replace its paths before manual installation. Waga does not

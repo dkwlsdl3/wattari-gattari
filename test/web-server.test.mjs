@@ -271,7 +271,6 @@ test("execution imports require authentication, preserve private content opt-in,
   const imported = await f.post("/api/executions", { document }); assert.equal(imported.status, 201);
   const row = await imported.json(); assert.equal(row.includesContent, false);
   assert.ok(!row.spans.some(span => span.events || span.command));
-  assert.equal((await f.get("/executions.mjs")).status, 200);
   await f.web.close();
   const second = await fixture(t, {}, { executionStore: new ExecutionStore(directory), cwd });
   assert.equal((await (await second.get("/api/executions")).json()).executions[0].id, row.id);

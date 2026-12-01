@@ -1,10 +1,8 @@
 import Sortable from "/sortable.mjs";
 import { initTerminal } from "./terminal.mjs";
 import { DraftStore } from "./drafts.mjs";
-import { initExecutions } from "./executions.mjs";
 import { conversationItems, mergeMessages } from "./conversation.mjs";
 import { initHistoryStream } from "./history-stream.mjs";
-import { initWorks } from "./works.mjs";
 const $ = selector => document.querySelector(selector);
 const nativeStates = { idle: "대기 중", working: "작업 중", "needs-input": "입력 대기", done: "완료", error: "오류", unavailable: "연결 불가" };
 let sessions = [], refreshing = false, ready = false;
@@ -14,18 +12,6 @@ let directSessionId = "", composerRecipient = "", previewKey = "", previewIdenti
 let browserStorage; try { browserStorage = localStorage; } catch { browserStorage = { getItem() {}, setItem() {} }; }
 const histories = new Map(), drafts = new DraftStore(browserStorage);
 const operations = new Map();
-let refreshExecutions = async () => {};
-let followUpWork = null, contextWork = null;
-const works = initWorks({ api, selected: () => session(), changed: renderConversation, notice, graph: (row, runId) => { void refreshExecutions.openWork?.(row, runId).catch(error => notice(error.message)); }, handoff: row => {
-  contextWork = row; followUpWork = null;
-  $("#follow-up-instruction").hidden = false; $("#follow-up-title").textContent = `인계 첨부: ${row.context?.goal.slice(0, 60) ?? row.instruction.slice(0, 60)} · 왼쪽에서 받을 세션을 선택해 주세요.`;
-  $("#message").focus();
-}, followUp: row => {
-  if (row.session.id !== session()?.id) return;
-  followUpWork = row;
-  $("#follow-up-instruction").hidden = false; $("#follow-up-title").textContent = `변경 지시: ${row.instruction.slice(0, 60)}`;
-  $("#message").focus();
-} });
 let orderVersion = 0, dragging = false;
 let sortables = [];
 let filter = "all", moving = false, actionTarget = "", sidebarKey = "";
@@ -48,7 +34,7 @@ async function selectSession(id) {
   document.body.classList.remove("sessions-open"); $("#toggle-sessions").setAttribute("aria-expanded", "false");
   notice(); render();
   openControls();
-  await Promise.all([loadHistory(), works.refresh(), refreshExecutions().catch(error => notice(error.message))]);
+  await loadHistory();
 }
 async function moveSession(id, direction) {
   const selected = sessions.find(row => row.id === id); if (!selected) return;
@@ -142,7 +128,6 @@ function renderDetail() {
   controls.sync(directSessionId);
   historyStream.sync(ready && !document.hidden ? session() : null);
   if (composerRecipient !== recipientKey()) {
-    followUpWork = null; $("#follow-up-instruction").hidden = !contextWork;
     if (composerRecipient) drafts.set(composerRecipient, $("#message").value);
     composerRecipient = recipientKey(); $("#message").value = drafts.get(composerRecipient) ?? "";
   }
@@ -160,12 +145,11 @@ function renderDetail() {
   status.textContent = pending ? "세션 생성 중…" : "";
 }
 function renderConversation() {
-  if ($("#conversation-workspace").hidden) return;
   const selected = session(), messages = $("#messages");
   const identity = selected ? `${selected.id}:${selected.cwd}` : activeKey();
   const history = histories.get(identity);
-  const items = [...conversationItems({ history: history?.messages ?? [] }).map(works.display), ...works.items()];
-  const key = JSON.stringify([identity, history?.nextCursor, history?.loading, items, works.rows()]); if (key === previewKey) return;
+  const items = conversationItems({ history: history?.messages ?? [] });
+  const key = JSON.stringify([identity, history?.nextCursor, history?.loading, items]); if (key === previewKey) return;
   const scrollTop = messages.scrollTop;
   const changed = identity !== previewIdentity;
   const follow = changed || messages.scrollHeight - messages.scrollTop - messages.clientHeight < 80;
@@ -211,7 +195,7 @@ function renderConversation() {
       const caption = `${item.label}${validTime ? ` · ${timestamp.toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hour12: false })}` : ""}`;
       if (label.textContent !== caption) label.textContent = caption;
     }
-    works.decorate(bubble, item); ordered.push(bubble);
+    ordered.push(bubble);
   }
   if (!items.length) ordered.push(el("p", selected ? (history?.loading ? "대화 불러오는 중…" : "대화 기록이 없습니다.") : "세션을 선택하거나 새 세션을 만드세요.", "conversation-empty"));
   const retained = new Set(ordered);
@@ -234,7 +218,6 @@ async function loadHistory(older = false) {
     const latest = histories.get(identity) ?? current;
     const messages = older ? mergeMessages(page.messages, latest.messages) : latest.revision !== undefined && latest.revision !== revision ? latest.messages : mergeMessages(latest.messages, page.messages);
     histories.set(identity, { ...latest, messages, nextCursor: older || !latest.loaded ? page.nextCursor : latest.nextCursor, loaded: true, loading: false, lastReadAt: current.lastReadAt });
-    works.accept(page.work);
     if (histories.size > 20) histories.delete(histories.keys().next().value);
     if (session()?.id !== selected.id || session()?.cwd !== selected.cwd) return;
     renderConversation();
@@ -294,7 +277,7 @@ async function refresh() {
       directSessionId = sessions[0].id;
       try { browserStorage.setItem("waga:selected-session", directSessionId); } catch {}
     }
-    render(); await loadHistory(); await works.refresh(); $("#connection").textContent = "연결됨";
+    render(); await loadHistory(); $("#connection").textContent = "연결됨";
     if (!document.hidden && session()) openControls();
     if (warning) notice(warning);
   } catch (error) { $("#connection").textContent = "갱신 실패"; notice(error.message); }
@@ -317,7 +300,6 @@ const historyStream = initHistoryStream({ onPage(identity, page) {
   histories.set(identity, { ...current, messages: mergeMessages(current.messages, page.messages), nextCursor: current.loaded ? current.nextCursor : page.nextCursor,
     loaded: true, revision: (current.revision ?? 0) + 1 });
   if (histories.size > 20) histories.delete(histories.keys().next().value);
-  works.accept(page.work);
   if (`${session()?.id}:${session()?.cwd}` === identity) renderConversation();
 }, onError: message => { streamWarning = message; notice(message); } });
 const controls = initTerminal({ api, selected: session, onChange: renderDetail, onProgress: renderSessionStatus, onActivity: () => {
@@ -348,7 +330,6 @@ for (const action of ["rename", "archive"]) $(`#${action}-form`).addEventListene
   } catch (error) { notice(error.message); } finally { button.disabled = false; }
 });
 $("#messages").addEventListener("scroll", () => {
-  if ($("#conversation-workspace").hidden) return;
   $("#latest-messages").hidden = $("#messages").scrollHeight - $("#messages").scrollTop - $("#messages").clientHeight < 100;
   scrollPositions.set(previewIdentity, $("#messages").scrollTop);
   while (scrollPositions.size > 20) scrollPositions.delete(scrollPositions.keys().next().value);
@@ -359,7 +340,6 @@ new ResizeObserver(() => {
   $("#latest-messages").style.bottom = `${Math.max(0, detail.bottom - messages.bottom) + 14}px`;
 }).observe($("#messages"));
 $("#latest-messages").onclick = () => { $("#messages").scrollTop = $("#messages").scrollHeight; $("#latest-messages").hidden = true; };
-$("#show-conversation").addEventListener("click", () => { requestAnimationFrame(() => { renderConversation(); if (scrollPositions.has(previewIdentity)) $("#messages").scrollTop = scrollPositions.get(previewIdentity); }); });
 $("#message").addEventListener("input", () => { resizeComposer(); drafts.set(recipientKey(), $("#message").value); $("#send").disabled = !session() || sending || !$("#message").value.trim(); });
 $("#message").addEventListener("keydown", event => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (!$("#send").disabled) $("#query-form").requestSubmit(); }
@@ -367,17 +347,14 @@ $("#message").addEventListener("keydown", event => {
 $("#query-form").addEventListener("submit", async event => {
   event.preventDefault();
   if (!session() || sending || !$("#message").value.trim()) return;
-  const text = $("#message").value, recipient = recipientKey(), targetId = directSessionId, parentId = followUpWork?.id, contextFrom = contextWork?.id;
+  const text = $("#message").value, recipient = recipientKey();
   sending = true; renderDetail();
   try {
-    await controls.sendText(text, () => works.create(text, targetId, parentId, contextFrom));
-    if (recipient === recipientKey()) { followUpWork = null; contextWork = null; $("#follow-up-instruction").hidden = true; }
+    await controls.sendText(text);
     if (recipient === recipientKey() && $("#message").value === text) { $("#message").value = ""; drafts.delete(recipient); }
-    void works.refresh().catch(error => notice(`지시는 전달됐지만 작업 조회에 실패했습니다: ${error.message}`));
   } catch (error) { notice(error.message); }
   finally { sending = false; renderDetail(); }
 });
-$("#cancel-follow-up").addEventListener("click", () => { followUpWork = null; contextWork = null; $("#follow-up-instruction").hidden = true; });
 $("#new-session").addEventListener("click", () => {
   $("#create-workspace").value = session()?.workspace ?? $("#create-workspace").value;
   $("#create-error").textContent = ""; $("#create-dialog").showModal(); $("#create-message").focus();
@@ -399,15 +376,14 @@ $("#create-form").addEventListener("submit", async event => {
   } catch (error) { $("#create-error").textContent = error.message; }
   finally { if (!createOperationId) setCreateBusy(false); }
 });
-$("#refresh").addEventListener("click", () => { void refresh(); void refreshExecutions().catch(error => notice(error.message)); });
+$("#refresh").addEventListener("click", () => { void refresh(); });
 async function start() {
-  try { const token = location.hash.slice(1); history.replaceState(null, "", location.pathname); if (token) await api("auth", { token }); ready = true; refreshExecutions = await initExecutions({ api, notice, selectedSession: session }); await refresh(); if (session()) openControls(); }
+  try { const token = location.hash.slice(1); history.replaceState(null, "", location.pathname); if (token) await api("auth", { token }); ready = true; await refresh(); if (session()) openControls(); }
   catch (error) { notice(error.message); $("#connection").textContent = "접속 링크 필요"; }
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) void refresh(); });
 setInterval(() => { if (!document.hidden) void refresh(); }, 5000);
 setInterval(() => { if (ready && !document.hidden && !historyStream.live()) void loadHistory(); }, 1000);
-setInterval(() => { if (ready && !document.hidden && session()) void works.refresh().catch(error => notice(error.message)); }, 2000);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) { historyStream.sync(null); controls.disconnect(); }
   else if (session()) openControls();
