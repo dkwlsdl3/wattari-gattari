@@ -53,7 +53,7 @@ async function fixture(t, overrides = {}, options = {}) {
     post: (route, value, headers = {}) => request(route, value, { Cookie: cookie, ...headers }), cookie };
 }
 
-test("attachments require a local authenticated session and save exact bytes to unique private paths", async t => {
+test("attachments save exact bytes to unique private paths and only uploaded raster images can be previewed", async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "waga-web-attachment-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const attachmentsDirectory = path.join(root, "attachments");
@@ -83,17 +83,35 @@ test("attachments require a local authenticated session and save exact bytes to 
   const saved = await Promise.all([upload("화면.png"), upload("화면.png")].map(async pending => {
     const response = await pending;
     assert.equal(response.status, 201);
-    return (await response.json()).path;
+    return response.json();
   }));
-  assert.notEqual(saved[0], saved[1]);
-  for (const file of saved) {
+  assert.notEqual(saved[0].path, saved[1].path);
+  assert.notEqual(saved[0].preview, saved[1].preview);
+  for (const { path: file, preview } of saved) {
     const directory = path.dirname(file);
     assert.equal(path.dirname(directory), attachmentsDirectory);
     assert.equal(path.basename(file), "화면.png");
     assert.equal((await fs.stat(directory)).mode & 0o777, 0o700);
     assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
     assert.deepEqual(await fs.readFile(file), bytes);
+    assert.equal((await f.request(preview)).status, 401);
+    assert.equal((await f.request(preview, undefined, { Cookie: f.cookie, Origin: "http://other.test" })).status, 403);
+    const image = await f.get(preview);
+    assert.equal(image.status, 200);
+    assert.equal(image.headers.get("content-type"), "image/png");
+    assert.equal(image.headers.get("cross-origin-resource-policy"), "same-origin");
+    assert.deepEqual(Buffer.from(await image.arrayBuffer()), bytes);
   }
+  const document = await (await upload("vector.svg", { body: "<svg/>" })).json();
+  assert.equal(document.preview, undefined);
+  const previewURL = file => `/api/attachment-images/${path.basename(path.dirname(file))}`;
+  assert.equal((await f.get(previewURL(document.path))).status, 404);
+  await fs.symlink(path.dirname(saved[0].path), path.join(attachmentsDirectory, "upload-123456"));
+  assert.equal((await f.get("/api/attachment-images/upload-123456")).status, 404);
+  const linked = await fs.mkdtemp(path.join(attachmentsDirectory, "upload-"));
+  const linkedFile = path.join(linked, "linked.png");
+  await fs.symlink(saved[0].path, linkedFile);
+  assert.equal((await f.get(previewURL(linkedFile))).status, 404);
 });
 
 test("web requires local authentication and same-origin JSON for mutations", async t => {

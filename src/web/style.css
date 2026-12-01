@@ -97,6 +97,13 @@ main{width:100%;flex:1;min-height:0;display:grid;grid-template-columns:290px min
 #draft-attachments li{display:flex;align-items:center;gap:5px;max-width:100%;padding:2px 3px 2px 8px;background:var(--selected);border:1px solid var(--line);border-radius:6px;font-size:12px}
 #draft-attachments span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #draft-attachments button{flex-shrink:0;padding:0 4px;color:var(--muted);background:transparent;border-color:transparent}
+#draft-attachments .image-attachment{position:relative;align-self:flex-start;padding:0;border-radius:8px;background:var(--bg);box-shadow:0 3px 10px #0003}
+.image-attachment img{display:block;width:100px;height:58px;object-fit:contain;border-radius:7px}
+#draft-attachments .attachment-thumbnail{display:block;padding:0;border:0;border-radius:7px}
+#draft-attachments .attachment-thumbnail:focus-visible{outline-offset:-2px}
+#draft-attachments .attachment-thumbnail:hover{box-shadow:0 0 0 1px var(--accent)}
+#draft-attachments .image-attachment .attachment-remove{position:absolute;top:3px;right:3px;width:24px;height:24px;padding:0;background:var(--panel);border-color:var(--line);color:var(--text);font-size:16px;line-height:1}
+#draft-attachments .attachment-remove:hover{color:var(--alert);border-color:var(--selected-line)}
 #session-question{display:flex;flex-direction:column;gap:10px;flex:0 1 auto;min-height:70px;margin:0 max(24px,calc((100% - 860px)/2));padding:16px;border:1px solid var(--selected-line);border-radius:10px;background:var(--panel);max-height:min(45vh,calc(100% - 214px));overflow:auto}
 #question-text{flex:1;min-height:40px;max-height:20vh;overflow:auto;margin:0;white-space:pre-wrap;font-family:inherit;font-size:13px;line-height:1.5}
 #question-choices{display:flex;align-items:center;flex-wrap:wrap;gap:8px;flex-shrink:0}#question-choices details button{display:block;margin-top:8px;max-width:100%}#question-choices button{text-align:left;white-space:pre-line}#question-choices button:first-child{border-color:var(--accent)}
@@ -108,6 +115,23 @@ main{width:100%;flex:1;min-height:0;display:grid;grid-template-columns:290px min
 #native-fallback[hidden]{display:block!important;position:fixed;left:-20000px;top:0;width:1100px;height:600px;visibility:hidden;pointer-events:none}
 dialog{background:var(--panel);color:var(--text);border:1px solid var(--selected-line);border-radius:12px;padding:24px;width:min(560px,calc(100vw - 32px));max-height:85dvh;overflow:auto;box-shadow:0 24px 100px #0008}dialog::backdrop{background:#0009;backdrop-filter:blur(3px)}
 dialog input,dialog textarea,dialog select{width:100%}.actions{display:flex;justify-content:end;gap:8px;margin-top:24px}
+#image-editor{width:min(960px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:16px}
+#image-editor::backdrop{background:#0008;backdrop-filter:none}
+.image-editor-heading,.image-tools{display:flex;align-items:center;gap:6px}
+.image-editor-heading{justify-content:space-between;gap:12px;margin-bottom:12px}
+.image-editor-heading h2{margin:0;font-size:16px}
+.image-editor-heading button,.image-tools button,#image-editor .actions button{padding:6px 10px;min-height:34px;font-size:13px}
+.image-tools{flex-wrap:wrap;margin-bottom:10px}
+.image-tools button[aria-pressed=true]{background:var(--selected);border-color:var(--accent);color:var(--text)}
+.image-tools label{display:inline-flex;align-items:center;gap:5px;margin:0 0 0 4px;font-size:12px;white-space:nowrap}
+.image-tool-color input{width:34px;height:33px;padding:3px;cursor:pointer}
+.image-tool-width select{width:auto;min-height:33px;padding:3px 5px;font-size:12px}
+.image-editor-stage{display:grid;place-items:center;min-height:60px;background:var(--bg);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.image-editor-stage canvas{display:block;width:auto;height:auto;max-width:100%;max-height:min(57dvh,620px);touch-action:none;cursor:crosshair}
+.image-editor-stage canvas[data-tool=move]{cursor:move}
+#image-mark-status{margin:8px 0 0;color:var(--muted);font-size:12px}
+#image-mark-status:empty{display:none}
+#image-editor .actions{flex-wrap:wrap;margin-top:12px}
 #create-error{font-size:12px;color:var(--alert)}
 #theme-dialog{overflow:hidden;padding:0}
 #theme-form{display:flex;flex-direction:column;max-height:calc(85dvh - 2px)}

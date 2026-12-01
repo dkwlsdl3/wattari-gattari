@@ -5,6 +5,7 @@ import { applyOverviewOrder, reconcileOverviewOrder, moveOverviewSession, format
 import crypto from "node:crypto";
 import { NativeExecutionCollector } from "./native-execution.mjs";
 import http from "node:http";
+import { constants as fsFlags } from "node:fs";
 import fs from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -25,6 +26,7 @@ import { WagaSettingsStore } from "./waga-settings.mjs";
 const ASSETS = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/drafts.mjs", ["drafts.mjs", "text/javascript; charset=utf-8"]],
+  ["/image-editor.mjs", ["image-editor.mjs", "text/javascript; charset=utf-8"]],
   ["/conversation.mjs", ["conversation.mjs", "text/javascript; charset=utf-8"]],
   ["/format.mjs", ["format.mjs", "text/javascript; charset=utf-8"]],
   ["/theme.mjs", ["theme.mjs", "text/javascript; charset=utf-8"]],
@@ -66,6 +68,30 @@ async function body(request, limit = 64 * 1024) {
 }
 
 const ATTACHMENT_LIMIT = 20 * 1024 * 1024;
+const ATTACHMENT_IMAGE_TYPES = new Map([[".png", "image/png"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".webp", "image/webp"]]);
+const attachmentImageType = filename => ATTACHMENT_IMAGE_TYPES.get(path.extname(filename).toLowerCase());
+
+async function readAttachmentImage(directory, id) {
+  const upload = path.join(directory, id);
+  const notFound = () => fail(404, "첨부 이미지를 찾을 수 없습니다.");
+  try {
+    if (!(await fs.lstat(upload)).isDirectory()) throw notFound();
+    const entries = await fs.readdir(upload, { withFileTypes: true });
+    const file = entries[0];
+    if (entries.length !== 1 || !file.isFile()) throw notFound();
+    const type = attachmentImageType(file.name);
+    if (!type) throw notFound();
+    const handle = await fs.open(path.join(upload, file.name), fsFlags.O_RDONLY | fsFlags.O_NOFOLLOW | fsFlags.O_NONBLOCK);
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size > ATTACHMENT_LIMIT) throw notFound();
+      return { type, data: await handle.readFile() };
+    } finally { await handle.close(); }
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) throw notFound();
+    throw error;
+  }
+}
 
 async function saveAttachment(request, response, directory, name) {
   if (!name || name === "." || name === ".." || /[\\/\p{Cc}]/u.test(name) || Buffer.byteLength(name) > 255) {
@@ -165,7 +191,7 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Referrer-Policy", "no-referrer");
-    response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     try {
       if (request.headers.host !== new URL(origin).host) throw fail(403, "로컬 주소로 접속해 주세요.");
       if (request.headers.origin && request.headers.origin !== origin) throw fail(403, "다른 웹사이트의 요청은 허용하지 않습니다.");
@@ -378,7 +404,14 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
         const id = decodeURIComponent(attachmentMatch[1]);
         if (!(await discover()).sessions.some(row => row.id === id)) throw fail(404, "세션을 찾을 수 없습니다.");
         const filename = await saveAttachment(request, response, path.resolve(attachmentsDirectory), url.searchParams.get("name"));
-        json(response, 201, { path: filename }); return;
+        const preview = attachmentImageType(filename) ? `/api/attachment-images/${path.basename(path.dirname(filename))}` : undefined;
+        json(response, 201, { path: filename, preview }); return;
+      }
+      const imageMatch = /^\/api\/attachment-images\/(upload-[a-zA-Z0-9]{6})$/.exec(url.pathname);
+      if (request.method === "GET" && imageMatch) {
+        const image = await readAttachmentImage(attachmentsDirectory, imageMatch[1]);
+        response.writeHead(200, { "Content-Type": image.type, "Cross-Origin-Resource-Policy": "same-origin" });
+        response.end(image.data); return;
       }
       const actionMatch = /^\/api\/sessions\/([^/]+)\/(order|rename|archive|connection|terminal)$/.exec(url.pathname);
       if (request.method === "POST" && actionMatch) {

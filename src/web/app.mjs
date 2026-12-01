@@ -5,6 +5,7 @@ import { conversationItems, mergeMessages } from "./conversation.mjs";
 import { initHistoryStream } from "./history-stream.mjs";
 import { formatCommand, formatMarkdown, formatToolOutput } from "./format.mjs";
 import { initThemeSettings } from "./theme.mjs";
+import { initImageEditor } from "./image-editor.mjs";
 const $ = selector => document.querySelector(selector);
 const nativeStates = { idle: "대기 중", working: "작업 중", "needs-input": "입력 대기", done: "완료", error: "오류", unavailable: "연결 불가" };
 let sessions = [], refreshing = false, ready = false;
@@ -20,6 +21,8 @@ let filter = "all", moving = false, actionTarget = "", sidebarKey = "";
 const collapsed = new Set(), scrollPositions = new Map();
 const formattedText = new WeakMap();
 let attachmentPicker, uploading, attachmentFeedback;
+const pendingImages = new Map();
+const editableImageTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
 try { directSessionId = browserStorage.getItem("waga:selected-session") || ""; } catch {}
 function openControls() {
   const id = session()?.id;
@@ -176,15 +179,18 @@ function renderAttachment() {
   const tooLong = text.length > input.maxLength;
   $("#attach").disabled = !session() || sending || Boolean(uploading);
   $("#send").disabled = !session() || sending || uploading === key || !text || tooLong;
-  for (const button of $("#draft-attachments").querySelectorAll("button")) button.disabled = sending;
+  for (const button of $("#draft-attachments").querySelectorAll("button")) {
+    button.disabled = sending || (Boolean(uploading) && button.classList.contains("attachment-thumbnail"));
+  }
   status.textContent = uploading === key ? "파일 저장 중…" : tooLong ? "첨부를 포함한 메시지가 16,000자를 넘습니다."
     : attachmentFeedback?.key === key ? attachmentFeedback.message : "";
   status.hidden = !status.textContent;
 }
 function renderAttachmentList() {
   const list = $("#draft-attachments"), key = recipientKey(), files = drafts.getFiles(key);
+  const pending = uploading === key ? [...pendingImages.values()] : [];
   list.replaceChildren(...files.map(file => {
-    const item = el("li"), name = el("span", file.name), remove = el("button", "×");
+    const item = el("li"), name = el("span", file.name), remove = el("button", "×", "attachment-remove");
     name.title = file.name;
     remove.type = "button";
     remove.setAttribute("aria-label", `${file.name} 첨부 제거`);
@@ -195,10 +201,32 @@ function renderAttachmentList() {
       renderAttachment();
       $("#message").focus({ preventScroll: true });
     };
-    item.append(name, remove);
+    if (file.preview) {
+      const edit = el("button", undefined, "attachment-thumbnail");
+      edit.type = "button";
+      edit.setAttribute("aria-haspopup", "dialog");
+      edit.setAttribute("aria-label", `${file.name} 표시 편집`);
+      edit.title = edit.getAttribute("aria-label");
+      edit.append(thumbnail(file));
+      edit.onclick = () => editAttachment(file, attachmentTarget());
+      item.classList.add("image-attachment");
+      item.append(edit, remove);
+    } else item.append(name, remove);
+    return item;
+  }), ...pending.map(file => {
+    const item = el("li", undefined, "image-attachment");
+    item.title = file.name;
+    item.append(thumbnail(file));
     return item;
   }));
-  list.hidden = !files.length;
+  list.hidden = !(files.length || pending.length);
+}
+function thumbnail(file) {
+  const image = el("img");
+  image.src = file.preview;
+  image.alt = file.name;
+  image.draggable = false;
+  return image;
 }
 function renderDetail() {
   controls.sync(directSessionId);
@@ -440,24 +468,52 @@ function attachmentTarget() {
   const selected = session();
   return selected ? { id: selected.id, key: recipientKey() } : null;
 }
+const openImageEditor = initImageEditor($("#image-editor"));
+$("#image-editor").addEventListener("close", () => {
+  if (document.activeElement === document.body) $("#message").focus({ preventScroll: true });
+});
+function editAttachment(file, target) {
+  if (!target || sending || uploading) return;
+  const { id, key } = target, original = file.original ?? file;
+  void openImageEditor(original.preview, file.marks ?? [], async (png, marks) => {
+    const name = original.name.replace(/\.[^.]+$/, ".png");
+    const next = png ? { ...await uploadAttachment(new File([png], name, { type: png.type }), id), original, marks } : original;
+    drafts.setFiles(key, drafts.getFiles(key).map(row => row.path === file.path ? next : row));
+    if (key === recipientKey()) { renderAttachmentList(); renderAttachment(); }
+  });
+}
+async function uploadAttachment(file, id) {
+  const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/attachments?${new URLSearchParams({ name: file.name })}`, {
+    method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error?.message ?? "파일을 저장하지 못했습니다.");
+  return { name: file.name, path: result.path, preview: result.preview };
+}
 async function saveAttachments(files, target) {
   if (!files.length || !target || uploading || sending) return;
   const { id, key } = target;
   uploading = key;
   attachmentFeedback = undefined;
+  for (const file of files) {
+    if (editableImageTypes.has(file.type)) pendingImages.set(file, { name: file.name, preview: URL.createObjectURL(file) });
+  }
+  if (key === composerRecipient) renderAttachmentList();
   renderAttachment();
   try {
     for (const file of files) {
-      const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/attachments?${new URLSearchParams({ name: file.name })}`, {
-        method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error?.message ?? "파일을 저장하지 못했습니다.");
-      drafts.setFiles(key, [...drafts.getFiles(key), { name: file.name, path: result.path }]);
+      const saved = await uploadAttachment(file, id);
+      drafts.setFiles(key, [...drafts.getFiles(key), saved]);
+      const pending = pendingImages.get(file);
+      if (pending) URL.revokeObjectURL(pending.preview);
+      pendingImages.delete(file);
+      if (key === composerRecipient) { renderAttachmentList(); renderAttachment(); }
     }
   } catch (error) {
     attachmentFeedback = { key, message: error.message };
   } finally {
+    for (const file of pendingImages.values()) URL.revokeObjectURL(file.preview);
+    pendingImages.clear();
     uploading = undefined;
     if (key === composerRecipient) renderAttachmentList();
     renderAttachment();

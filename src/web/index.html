@@ -55,6 +55,33 @@
       </section>
     </div>
   </main>
+  <dialog id="image-editor" aria-labelledby="image-editor-heading">
+    <div class="image-editor-heading">
+      <h2 id="image-editor-heading">이미지에 표시</h2>
+      <button id="image-mark-cancel" type="button" aria-label="편집 취소">닫기</button>
+    </div>
+    <div class="image-tools" role="group" aria-label="표시 도구">
+      <button type="button" data-tool="arrow" aria-pressed="true">화살표</button>
+      <button type="button" data-tool="pen" aria-pressed="false">펜</button>
+      <button type="button" data-tool="highlighter" aria-pressed="false">형광펜</button>
+      <button type="button" data-tool="rectangle" aria-pressed="false">사각형</button>
+      <button type="button" data-tool="ellipse" aria-pressed="false">원</button>
+      <button type="button" data-tool="move" aria-pressed="false">이동</button>
+      <label class="image-tool-color">색 <input id="image-mark-color" type="color" value="#f55350"></label>
+      <label class="image-tool-width">굵기
+        <select id="image-mark-width">
+          <option value="2">얇게</option><option value="4" selected>보통</option><option value="8">굵게</option>
+        </select>
+      </label>
+    </div>
+    <div class="image-editor-stage"><canvas aria-label="표시할 이미지" hidden></canvas></div>
+    <p id="image-mark-status" role="status"></p>
+    <div class="actions">
+      <button id="image-mark-undo" type="button">실행 취소</button>
+      <button id="image-mark-reset" type="button">원본으로</button>
+      <button id="image-mark-apply" class="primary" type="button">적용</button>
+    </div>
+  </dialog>
   <dialog id="theme-dialog" aria-labelledby="theme-heading">
     <form id="theme-form">
       <div class="theme-settings-body">
