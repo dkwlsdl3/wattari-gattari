@@ -1,14 +1,23 @@
 import { Terminal } from "/xterm.mjs";
 import { nativeQuestion } from "./native-question.mjs";
 
-// The native frontend is a transport, not a second chat screen.
-export function initTerminal({ api, selected, onChange = () => {}, onActivity = () => {}, onProgress = () => {} }) {
-  const host = document.querySelector("#terminal-screen"), fallback = document.querySelector("#native-fallback");
+export function initTerminal({ api, selected, onChange = () => {}, onActivity = () => {}, onProgress = () => {}, onView = () => {} }) {
+  const host = document.querySelector("#terminal-screen");
   const panel = document.querySelector("#session-question"), text = document.querySelector("#question-text"), choices = document.querySelector("#question-choices");
   const status = document.querySelector("#input-status");
   let socket, terminal, generation = 0, target = "", connecting, resolveReady, rejectReady, readyTimer, screenTimer;
   let observing = false, inputId = 0, lastInput = Promise.resolve(), pending = new Map();
   let question = null, answered = "", connected = false, progress = "";
+  let hasFrame = false, composingPaste = false;
+  const available = () => hasFrame && target === selected()?.id;
+  const needsInput = () => available() && !question && !answered && selected()?.status === "needs-input";
+  function syncInput() {
+    if (!terminal) return;
+    const writable = needsInput();
+    if (!writable && !terminal.options.disableStdin) terminal.blur();
+    terminal.options.disableStdin = !writable;
+    terminal.textarea.tabIndex = writable ? 0 : -1;
+  }
   const setProgress = value => { if (value !== progress) { progress = value; onProgress(); } };
   const notify = message => { status.textContent = message; onChange(); };
   const lines = () => Array.from({ length: terminal.rows }, (_, i) => terminal.buffer.active.getLine(terminal.buffer.active.viewportY + i)?.translateToString(true) ?? "");
@@ -21,7 +30,8 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
     for (const { reject, timer } of pending.values()) { clearTimeout(timer); reject(error ?? new Error("입력 연결이 종료됐습니다. 전송 여부를 확인해 주세요.")); }
     pending.clear(); lastInput = Promise.resolve();
     setProgress("");
-    host.replaceChildren(); panel.hidden = true; fallback.hidden = true; question = null; answered = "";
+    host.replaceChildren(); panel.hidden = true; question = null; answered = ""; hasFrame = false;
+    onView();
   }
   function input(data, question, ws = socket, workId) {
     if (!ws || ws !== socket || ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error("세션 연결을 확인해 주세요."));
@@ -63,8 +73,11 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
       }
       notify(next ? "승인 요청에 응답해 주세요." : "");
     }
-    // Unknown native questions remain operable inline, never guessed as Yes/No.
-    fallback.hidden = Boolean(next) || Boolean(answered) || selected()?.status !== "needs-input";
+    if (!hasFrame && screen.some(line => line.trim())) {
+      hasFrame = true;
+      if (observing) clearTimeout(readyTimer);
+      onView();
+    }
     if (!connected && screen.some(line => /[›❯]/.test(line)) && !screen.some(line => line.includes("Resuming session…"))) {
       connected = true; clearTimeout(readyTimer); resolveReady?.(true); resolveReady = rejectReady = null;
       notify(next ? "승인 요청에 응답해 주세요." : "");
@@ -85,14 +98,24 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
       try {
         const { ticket } = await api(`sessions/${encodeURIComponent(session.id)}/terminal`, { observe });
         if (current !== generation) return;
-        terminal = new Terminal({ fontSize: 14, scrollback: 1000, screenReaderMode: true,
+        terminal = new Terminal({ fontSize: 14, scrollback: 1000, screenReaderMode: true, disableStdin: true,
           theme: { background: "#11181d", foreground: "#e1e8ed" } });
         terminal.open(host);
+        syncInput();
         const ws = new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/api/terminal?ticket=${encodeURIComponent(ticket)}`);
         socket = ws;
-        terminal.onData(data => { lastInput = lastInput.then(async () => {
-          for (let start = 0; start < data.length; start += 8192) await input(data.slice(start, start + 8192), undefined, ws);
-        }); void lastInput.catch(error => { if (current === generation) notify(error.message); }); });
+        const acceptsNativeInput = () => current === generation && needsInput() && !nativeQuestion(lines(), session.provider);
+        terminal.onData(data => {
+          const paste = composingPaste;
+          if (!paste && !acceptsNativeInput()) return;
+          lastInput = lastInput.then(async () => {
+            for (let start = 0; start < data.length; start += 8192) {
+              if (!paste && !acceptsNativeInput()) return;
+              await input(data.slice(start, start + 8192), undefined, ws);
+            }
+          });
+          void lastInput.catch(error => { if (current === generation) notify(error.message); });
+        });
         ws.addEventListener("message", event => {
           if (current !== generation) return;
           const message = JSON.parse(event.data);
@@ -114,7 +137,8 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
     })();
     return connecting;
   }
-  return { open, disconnect: () => { release(); target = ""; }, observe: () => open({ observe: true }), progress: () => progress, sync(id) { if (target && target !== id) { release(); target = ""; notify(""); } }, async sendText(value, record) {
+  return { open, disconnect: () => { release(); target = ""; }, observe: () => open({ observe: true }), progress: () => progress,
+    available, needsInput, syncInput, sync(id) { if (target && target !== id) { release(); target = ""; notify(""); } }, async sendText(value, record) {
     const id = selected()?.id;
     const ready = await open();
     if (!ready || id !== selected()?.id || !connected || socket?.readyState !== WebSocket.OPEN) throw new Error("세션 연결을 확인해 주세요. 메시지는 전송하지 않았습니다.");
@@ -123,7 +147,13 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
     const work = record ? await record() : null;
     if (current !== generation || id !== selected()?.id) throw new Error("입력 대상이 변경됐습니다. 메시지는 전송하지 않았습니다.");
     if (nativeQuestion(lines(), selected().provider)) throw new Error("대기 중인 질문에 먼저 응답해 주세요. 작성한 메시지는 보관했습니다.");
-    terminal.paste(work?.deliveryText ?? value); await lastInput;
+    // xterm applies newline and bracketed-paste handling and emits onData synchronously.
+    composingPaste = true;
+    const readOnly = terminal.options.disableStdin;
+    terminal.options.disableStdin = false;
+    try { terminal.paste(work?.deliveryText ?? value); }
+    finally { composingPaste = false; terminal.options.disableStdin = readOnly; }
+    await lastInput;
     if (current !== generation || id !== selected()?.id) throw new Error("입력 대상이 변경됐습니다. 작성한 메시지와 이전 세션의 입력창을 확인해 주세요.");
     await input("\r", undefined, ws, work?.id);
     notify(""); return true;

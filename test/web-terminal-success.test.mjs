@@ -4,10 +4,18 @@ import { registerHooks } from 'node:module';
 import test from 'node:test';
 
 // Supply already-rendered screen text; real VT rendering is checked in Chromium.
-const terminalUrl = `data:text/javascript,${encodeURIComponent(`export class Terminal {
-  constructor() { this.rows=30; this.screen=[]; this.buffer={active:{viewportY:0,getLine:i=>({translateToString:()=>this.screen[i]??''})}}; }
-  open() {} dispose() {} resize() {} onData(fn) { this.data=fn; }
-  paste(value) { this.data(value); }
+const terminalUrl = `data:text/javascript,${encodeURIComponent(`export let activeTerminal;
+export class Terminal {
+  constructor(options) {
+    activeTerminal = this;
+    this.options = options;
+    this.textarea = { tabIndex: 0 };
+    this.rows = 30;
+    this.screen = [];
+    this.buffer = { active: { viewportY: 0, getLine: i => ({ translateToString: () => this.screen[i] ?? '' }) } };
+  }
+  open() {} dispose() {} resize() {} blur() {} onData(fn) { this.data=fn; }
+  paste(value) { if (!this.options.disableStdin) this.data(value); }
   write(value,done) { this.screen=value.split('\\n'); done(); }
 }`)}`;
 const hooks = registerHooks({ resolve(specifier, context, next) {
@@ -15,6 +23,7 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
 } });
 const { initTerminal } = await import('../src/web/terminal.mjs');
 hooks.deregister();
+const mockXterm = await import(terminalUrl);
 
 async function until(check) {
   const deadline = Date.now() + 2000;
@@ -24,7 +33,7 @@ async function until(check) {
   }
 }
 
-function fixture(t) {
+function fixture(t, status = 'needs-input') {
   const originals = { document: globalThis.document, WebSocket: globalThis.WebSocket, location: globalThis.location };
   const elements = new Map(), sockets = [];
   function element(tag) {
@@ -46,8 +55,10 @@ function fixture(t) {
     send(raw) { const message = JSON.parse(raw); this.writes.push(message); if (this.ack) queueMicrotask(() => this.emit({ type: 'input-result', id: message.id })); }
     close() { this.readyState = 3; }
   };
-  let session = { id: 'claude:waga-proof-a', provider: 'claude', status: 'needs-input' };
-  const controls = initTerminal({ api: async () => ({ ticket: 'waga-proof-ticket' }), selected: () => session });
+  let session = { id: 'claude:waga-proof-a', provider: 'claude', status };
+  const controls = initTerminal({ api: async () => ({ ticket: 'waga-proof-ticket' }), selected: () => session,
+    onView: () => controls.syncInput(),
+  });
   t.after(() => { controls.disconnect(); Object.assign(globalThis, originals); });
   return { controls, elements, sockets,
     select(id) { session = { ...session, id }; controls.sync(id); },
@@ -61,15 +72,17 @@ function fixture(t) {
 }
 
 test('successful web submission sends the text and Enter with its recorded work id', async t => {
-  const { controls, connect } = fixture(t), socket = await connect();
+  const { controls, connect } = fixture(t, 'idle'), socket = await connect();
+  mockXterm.activeTerminal.data('ignored native input');
   assert.equal(await controls.sendText('user text', async () => ({ id: 'work-a', deliveryText: 'recorded text' })), true);
   assert.deepEqual(socket.writes.map(({ data, workId }) => ({ data, workId })), [
     { data: 'recorded text', workId: undefined }, { data: '\r', workId: 'work-a' },
   ]);
+  assert.equal(mockXterm.activeTerminal.options.disableStdin, true);
 });
 
 test('answering an approval once leaves a following unknown question accessible', async t => {
-  const { connect, elements } = fixture(t);
+  const { controls, connect, elements } = fixture(t);
   const screen = fs.readFileSync(new URL('./fixtures/native-questions/claude-command.txt', import.meta.url), 'utf8');
   const socket = await connect(screen);
   const yes = elements.get('#question-choices').querySelectorAll().find(button => button.textContent === 'Yes');
@@ -77,7 +90,7 @@ test('answering an approval once leaves a following unknown question accessible'
   assert.deepEqual(socket.writes.map(message => message.data), ['1\r']);
   socket.emit({ type: 'output', data: 'How should the tool proceed?\n❯ Provide further details' });
   await until(() => elements.get('#session-question').hidden);
-  assert.equal(elements.get('#native-fallback').hidden, false);
+  assert.equal(controls.needsInput(), true);
 });
 
 test('switching sessions while recording a message does not paste or submit it', async t => {

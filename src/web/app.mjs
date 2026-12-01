@@ -16,6 +16,7 @@ let orderVersion = 0, dragging = false;
 let sortables = [];
 let filter = "all", moving = false, actionTarget = "", sidebarKey = "";
 const collapsed = new Set(), scrollPositions = new Map();
+const historyViews = new Set();
 try { directSessionId = browserStorage.getItem("waga:selected-session") || ""; } catch {}
 function openControls() {
   const id = session()?.id;
@@ -124,6 +125,26 @@ function renderSessionStatus() {
   status.textContent = selected ? `${controls.progress() || nativeStates[selected.status] || "상태 미확인"} · ${selected.cwd}` : "";
   status.title = selected?.cwd ?? "";
 }
+function renderSessionView() {
+  const selected = session(), available = controls.available(), needsInput = controls.needsInput();
+  const live = available && (needsInput || !historyViews.has(selected?.id));
+  const terminal = $("#native-fallback"), messages = $("#messages"), latest = $("#latest-messages");
+  const liveButton = $("#view-live"), historyButton = $("#view-history");
+  const focused = document.activeElement;
+  liveButton.disabled = !available;
+  historyButton.disabled = !selected || needsInput;
+  liveButton.setAttribute("aria-pressed", String(live));
+  historyButton.setAttribute("aria-pressed", String(!live));
+  $("#native-input-hint").hidden = !needsInput;
+  terminal.hidden = terminal.inert = !live;
+  messages.inert = live;
+  if (live && (messages.contains(focused) || latest === focused || (needsInput && historyButton === focused))) {
+    $("#terminal-viewport").focus();
+  } else if (!live && (terminal.contains(focused) || liveButton === focused)) {
+    (selected ? historyButton : $("#session-search")).focus();
+  }
+  controls.syncInput();
+}
 function renderDetail() {
   controls.sync(directSessionId);
   historyStream.sync(ready && !document.hidden ? session() : null);
@@ -137,6 +158,7 @@ function renderDetail() {
   $("#detail").hidden = false; $("#node-title").textContent = session()?.name ?? "세션 대화";
   const selected = session();
   renderSessionStatus();
+  renderSessionView();
   const pending = pendingForSession();
   $("#connect-session").disabled = !selected; $("#rename-session").disabled = !selected; $("#archive-session").disabled = !selected || selected.canArchive === false || Boolean(pending) || selected.status === "working";
   renderConversation();
@@ -302,9 +324,11 @@ const historyStream = initHistoryStream({ onPage(identity, page) {
   if (histories.size > 20) histories.delete(histories.keys().next().value);
   if (`${session()?.id}:${session()?.cwd}` === identity) renderConversation();
 }, onError: message => { streamWarning = message; notice(message); } });
-const controls = initTerminal({ api, selected: session, onChange: renderDetail, onProgress: renderSessionStatus, onActivity: () => {
+const controls = initTerminal({ api, selected: session, onChange: renderDetail, onProgress: renderSessionStatus, onView: renderSessionView, onActivity: () => {
   if (!document.hidden && !historyStream.live() && !activityTimer) activityTimer = setTimeout(() => { activityTimer = null; if (!document.hidden && !historyStream.live()) void loadHistory(); }, 250);
 } });
+$("#view-live").onclick = () => { historyViews.delete(session()?.id); renderSessionView(); };
+$("#view-history").onclick = () => { historyViews.add(session()?.id); renderSessionView(); };
 $("#connect-session").addEventListener("click", async () => {
   try {
     const spec = await api(`sessions/${encodeURIComponent(directSessionId)}/connection`, {});
