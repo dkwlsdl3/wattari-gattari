@@ -14,6 +14,7 @@
     <button id="toggle-sessions" aria-expanded="false">세션 목록</button>
     <div id="provider-usage" aria-label="제공자 사용량"></div>
     <span id="connection" role="status">연결 중</span>
+    <button id="open-theme" type="button" aria-haspopup="dialog">설정</button>
     <button id="refresh" aria-label="새로고침">↻</button>
   </header>
   <p id="notice" role="status" hidden></p>
@@ -54,6 +55,27 @@
       </section>
     </div>
   </main>
+  <dialog id="theme-dialog" aria-labelledby="theme-heading">
+    <form id="theme-form">
+      <div class="theme-settings-body">
+        <h2 id="theme-heading">웹 설정</h2>
+        <div class="theme-selection">
+          <label for="theme-preset">테마</label>
+          <select id="theme-preset"></select>
+          <a id="theme-source" target="_blank" rel="noopener noreferrer">공식 팔레트</a>
+        </div>
+        <div class="theme-preview" aria-label="테마 미리보기">
+          <span>대화 본문</span><strong>강조</strong><code>코드</code><span class="theme-link">링크</span>
+        </div>
+        <div id="theme-colors" aria-label="사용자 지정 색상"></div>
+      </div>
+      <div class="actions">
+        <button id="theme-reset" type="button">테마 기본값</button>
+        <button id="theme-cancel" type="button">취소</button>
+        <button class="primary">저장</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="connect-dialog"><h2>터미널에서 이어가기</h2><p class="muted">아래 명령을 터미널에서 실행하면 이 세션에 연결됩니다.</p><textarea id="connect-command" rows="5" readonly aria-label="터미널 연결 명령"></textarea><div class="actions"><button data-close="connect-dialog">닫기</button><button id="copy-command">명령 복사</button></div></dialog>
   <dialog id="rename-dialog"><form id="rename-form"><h2>세션 이름 변경</h2><label for="session-name">이름</label><input id="session-name" maxlength="200" required><div class="actions"><button type="button" data-close="rename-dialog">취소</button><button>변경</button></div></form></dialog>
   <dialog id="archive-dialog"><form id="archive-form"><h2>세션 보관</h2><p id="archive-name"></p><p class="muted">활성 목록에서 제외합니다. 현재 제공자의 보관 동작을 실행합니다.</p><div class="actions"><button type="button" data-close="archive-dialog">취소</button><button>보관</button></div></form></dialog>

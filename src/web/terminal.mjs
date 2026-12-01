@@ -9,6 +9,7 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
   let observing = false, inputId = 0, lastInput = Promise.resolve(), pending = new Map();
   let question = null, answered = "", connected = false, progress = "";
   let hasFrame = false, composingPaste = false;
+  let theme = { background: "#11181d", foreground: "#e1e8ed" };
   const available = () => hasFrame && target === selected()?.id;
   const needsInput = () => available() && !question && !answered && selected()?.status === "needs-input";
   function syncInput() {
@@ -98,8 +99,7 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
       try {
         const { ticket } = await api(`sessions/${encodeURIComponent(session.id)}/terminal`, { observe });
         if (current !== generation) return;
-        terminal = new Terminal({ fontSize: 14, scrollback: 1000, screenReaderMode: true, disableStdin: true,
-          theme: { background: "#11181d", foreground: "#e1e8ed" } });
+        terminal = new Terminal({ fontSize: 14, scrollback: 1000, screenReaderMode: true, disableStdin: true, theme });
         terminal.open(host);
         syncInput();
         const ws = new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/api/terminal?ticket=${encodeURIComponent(ticket)}`);
@@ -138,6 +138,7 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
     return connecting;
   }
   return { open, disconnect: () => { release(); target = ""; }, observe: () => open({ observe: true }), progress: () => progress,
+    setTheme(colors) { theme = colors; if (terminal) terminal.options.theme = colors; },
     available, needsInput, syncInput, sync(id) { if (target && target !== id) { release(); target = ""; notify(""); } }, async sendText(value, record) {
     const id = selected()?.id;
     const ready = await open();

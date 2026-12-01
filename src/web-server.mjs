@@ -27,6 +27,7 @@ const ASSETS = new Map([
   ["/drafts.mjs", ["drafts.mjs", "text/javascript; charset=utf-8"]],
   ["/conversation.mjs", ["conversation.mjs", "text/javascript; charset=utf-8"]],
   ["/format.mjs", ["format.mjs", "text/javascript; charset=utf-8"]],
+  ["/theme.mjs", ["theme.mjs", "text/javascript; charset=utf-8"]],
   ["/markdown-it.mjs", [new URL(import.meta.resolve("markdown-it/browser")), "text/javascript; charset=utf-8"]],
   ["/highlight.mjs", [new URL(import.meta.resolve("@highlightjs/cdn-assets/es/highlight.min.js")), "text/javascript; charset=utf-8"]],
   ["/history-stream.mjs", ["history-stream.mjs", "text/javascript; charset=utf-8"]],
