@@ -57,6 +57,10 @@ test('native progress uses only the status row, excluding response text and nati
     '› Ask Codex to do anything',
   ];
   assert.equal(nativeProgress(screen), 'Working (45s) · 3 background terminals running');
+  for (const spinner of ['•', '◦']) {
+    const status = `  ${spinner} Working (5s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close`;
+    assert.equal(nativeProgress([status]), 'Working (5s) · 1 background terminal running');
+  }
   assert.equal(nativeProgress(['› Explain Working (45s • esc to interrupt)', 'A completed response']), '');
   assert.equal(nativeProgress(['› Ask Codex to do anything']), '');
 });

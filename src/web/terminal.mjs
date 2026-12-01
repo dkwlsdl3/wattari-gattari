@@ -163,7 +163,7 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
 // Extract only the native status row confirmed by the Codex screen fixture.
 // Terminal content remains transport data, never an assistant message.
 export function nativeProgress(screen) {
-  const line = screen.findLast(line => /^\s*Working \(/.test(line) && line.includes("esc to interrupt"));
+  const line = screen.findLast(line => /^\s*(?:[•◦] )?Working \(/.test(line) && line.includes("esc to interrupt"));
   if (!line) return "";
-  return line.trim().replace(" • esc to interrupt", "").split(" · ").filter(part => !part.startsWith("/")).join(" · ").slice(0, 240);
+  return line.trim().replace(/^[•◦] /, "").replace(" • esc to interrupt", "").split(" · ").filter(part => !part.startsWith("/")).join(" · ").slice(0, 240);
 }

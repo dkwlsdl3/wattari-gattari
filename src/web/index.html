@@ -26,16 +26,13 @@
       <small class="order-help">드래그로 순서 변경 · Shift+↑↓</small>
     </aside>
     <div class="session-content">
-      <div class="session-heading"><div><h1 id="node-title">세션 선택</h1><p id="session-status" class="muted"></p></div><div class="session-actions"><button id="connect-session" disabled>터미널 연결</button><button id="rename-session" disabled>이름 변경</button><button id="archive-session" disabled>보관</button></div></div>
+      <div class="session-heading"><div><h1 id="node-title">세션 선택</h1></div><div class="session-actions"><button id="connect-session" disabled>터미널 연결</button><button id="rename-session" disabled>이름 변경</button><button id="archive-session" disabled>보관</button></div></div>
       <section id="detail" aria-label="세션 대화" hidden>
-        <div id="session-views" role="group" aria-label="세션 보기">
-          <button id="view-live" type="button" aria-pressed="false" disabled>실시간 화면</button>
-          <button id="view-history" type="button" aria-pressed="true" disabled>대화 기록</button>
-        </div>
-        <div id="session-display">
-          <div id="messages" class="messages" role="log" aria-label="대화 내역"></div>
-          <section id="native-fallback" aria-label="실시간 터미널" hidden inert>
-            <p id="native-input-hint" class="muted" hidden>세션에서 추가 입력을 기다리고 있습니다.</p>
+        <div id="messages" class="messages" aria-label="대화">
+          <div id="transcript" role="log" aria-label="대화 내역"></div>
+          <p id="session-status" class="conversation-status" role="status" hidden></p>
+          <section id="native-fallback" aria-label="추가 터미널 입력" hidden inert>
+            <p class="muted native-input-hint">세션에서 추가 입력을 기다리고 있습니다.</p>
             <div id="terminal-viewport" tabindex="0" aria-label="터미널 화면 스크롤"><div id="terminal-screen"></div></div>
           </section>
         </div>
@@ -43,7 +40,8 @@
         <div id="operation-status" class="operation-status" role="status" hidden></div>
         <section id="session-question" aria-label="승인 요청" hidden><pre id="question-text"></pre><div id="question-choices"></div></section>
         <form id="query-form">
-          <label for="message">메시지</label><div class="inline composer"><textarea id="message" rows="2" maxlength="16000" placeholder="메시지 입력 · Enter로 보내기, Shift+Enter로 줄바꿈" disabled required></textarea><button id="send" disabled>보내기</button></div>
+          <label for="message">메시지</label><div class="inline composer"><textarea id="message" rows="2" maxlength="16000" placeholder="메시지 입력 · Enter로 보내기, Shift+Enter로 줄바꿈" disabled required></textarea><button id="attach" type="button" disabled>파일 첨부</button><input id="attachment-file" type="file" hidden><button id="send" disabled>보내기</button></div>
+          <small id="attachment-status" class="muted" role="status" hidden></small>
           <small id="input-status" class="muted" role="status"></small>
         </form>
       </section>

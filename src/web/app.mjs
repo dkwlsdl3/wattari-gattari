@@ -16,7 +16,7 @@ let orderVersion = 0, dragging = false;
 let sortables = [];
 let filter = "all", moving = false, actionTarget = "", sidebarKey = "";
 const collapsed = new Set(), scrollPositions = new Map();
-const historyViews = new Set();
+let attachmentPicker, uploading, attachmentFeedback;
 try { directSessionId = browserStorage.getItem("waga:selected-session") || ""; } catch {}
 function openControls() {
   const id = session()?.id;
@@ -120,30 +120,40 @@ async function api(route, value) {
   const result = await response.json(); if (!response.ok) throw Object.assign(new Error(result.error?.message ?? `요청 실패 (${response.status})`), { status: response.status }); return result;
 }
 function render() { renderSidebar(); renderDetail(); }
+function updateConversationEnd(update) {
+  const messages = $("#messages");
+  const distance = messages.scrollHeight - messages.scrollTop - messages.clientHeight;
+  update();
+  if (distance < 80) messages.scrollTop = messages.scrollHeight;
+  $("#latest-messages").hidden = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 100;
+}
 function renderSessionStatus() {
   const selected = session(), status = $("#session-status");
-  status.textContent = selected ? `${controls.progress() || nativeStates[selected.status] || "상태 미확인"} · ${selected.cwd}` : "";
-  status.title = selected?.cwd ?? "";
+  const progress = controls.progress();
+  const state = progress ? "working" : selected?.status ?? "unavailable";
+  const label = selected ? progress || nativeStates[state] || "상태 미확인" : "";
+  if (status.textContent === label && status.dataset.state === state) return;
+  updateConversationEnd(() => {
+    status.textContent = label;
+    status.dataset.state = state;
+    status.hidden = !selected;
+  });
 }
-function renderSessionView() {
-  const selected = session(), available = controls.available(), needsInput = controls.needsInput();
-  const live = available && (needsInput || !historyViews.has(selected?.id));
-  const terminal = $("#native-fallback"), messages = $("#messages"), latest = $("#latest-messages");
-  const liveButton = $("#view-live"), historyButton = $("#view-history");
-  const focused = document.activeElement;
-  liveButton.disabled = !available;
-  historyButton.disabled = !selected || needsInput;
-  liveButton.setAttribute("aria-pressed", String(live));
-  historyButton.setAttribute("aria-pressed", String(!live));
-  $("#native-input-hint").hidden = !needsInput;
-  terminal.hidden = terminal.inert = !live;
-  messages.inert = live;
-  if (live && (messages.contains(focused) || latest === focused || (needsInput && historyButton === focused))) {
-    $("#terminal-viewport").focus();
-  } else if (!live && (terminal.contains(focused) || liveButton === focused)) {
-    (selected ? historyButton : $("#session-search")).focus();
+function renderNativeInput() {
+  const terminal = $("#native-fallback"), needsInput = controls.needsInput();
+  if (terminal.hidden === needsInput) {
+    const hadFocus = terminal.contains(document.activeElement);
+    updateConversationEnd(() => { terminal.hidden = terminal.inert = !needsInput; });
+    if (!needsInput && hadFocus) (session() ? $("#message") : $("#session-search")).focus({ preventScroll: true });
   }
   controls.syncInput();
+}
+function renderAttachment() {
+  $("#attach").disabled = !session() || sending || Boolean(uploading);
+  const status = $("#attachment-status"), key = recipientKey();
+  $("#send").disabled = !session() || sending || uploading === key || !$("#message").value.trim();
+  status.textContent = uploading === key ? "파일 저장 중…" : attachmentFeedback?.key === key ? attachmentFeedback.message : "";
+  status.hidden = !status.textContent;
 }
 function renderDetail() {
   controls.sync(directSessionId);
@@ -153,12 +163,12 @@ function renderDetail() {
     composerRecipient = recipientKey(); $("#message").value = drafts.get(composerRecipient) ?? "";
   }
   $("#message").disabled = !session();
-  $("#send").disabled = !session() || sending || !$("#message").value.trim();
   resizeComposer();
+  renderAttachment();
   $("#detail").hidden = false; $("#node-title").textContent = session()?.name ?? "세션 대화";
   const selected = session();
   renderSessionStatus();
-  renderSessionView();
+  renderNativeInput();
   const pending = pendingForSession();
   $("#connect-session").disabled = !selected; $("#rename-session").disabled = !selected; $("#archive-session").disabled = !selected || selected.canArchive === false || Boolean(pending) || selected.status === "working";
   renderConversation();
@@ -167,7 +177,7 @@ function renderDetail() {
   status.textContent = pending ? "세션 생성 중…" : "";
 }
 function renderConversation() {
-  const selected = session(), messages = $("#messages");
+  const selected = session(), messages = $("#messages"), transcript = $("#transcript");
   const identity = selected ? `${selected.id}:${selected.cwd}` : activeKey();
   const history = histories.get(identity);
   const items = conversationItems({ history: history?.messages ?? [] });
@@ -176,8 +186,8 @@ function renderConversation() {
   const changed = identity !== previewIdentity;
   const follow = changed || messages.scrollHeight - messages.scrollTop - messages.clientHeight < 80;
   previewIdentity = identity; previewKey = key;
-  if (changed) messages.replaceChildren();
-  const existing = new Map([...messages.children].map(node => [node.dataset.messageId, node]));
+  if (changed) transcript.replaceChildren();
+  const existing = new Map([...transcript.children].map(node => [node.dataset.messageId, node]));
   const ordered = [];
   if (history?.nextCursor) {
     const older = existing.get("older") || el("button", undefined, "older-messages");
@@ -201,7 +211,7 @@ function renderConversation() {
       bubble = el("article", undefined, `bubble ${item.role}`); bubble.dataset.messageId = id;
       if (item.role === "activity") {
         const details = el("details"), summary = el("summary"), output = el("pre");
-        details.append(summary, output); bubble.append(details);
+        details.append(summary, output); bubble.append(details, el("p", "", "activity-preview"));
       } else bubble.append(el("small", item.label), el("p", ""));
     }
     if (item.role === "activity") {
@@ -210,6 +220,10 @@ function renderConversation() {
       if (summary.textContent !== label) summary.textContent = label;
       const body = `${item.text}${item.output ? `\n\n${item.output}` : ""}`;
       if (output.textContent !== body) output.textContent = body;
+      const preview = bubble.querySelector(".activity-preview");
+      const excerpt = item.state === "running" ? (item.output || "").trim().slice(-240) : "";
+      if (preview.textContent !== excerpt) preview.textContent = excerpt;
+      preview.hidden = !excerpt;
       bubble.dataset.state = item.state;
     } else if (bubble.querySelector("p").textContent !== item.text) bubble.querySelector("p").textContent = item.text;
     if (item.role !== "activity") {
@@ -221,8 +235,8 @@ function renderConversation() {
   }
   if (!items.length) ordered.push(el("p", selected ? (history?.loading ? "대화 불러오는 중…" : "대화 기록이 없습니다.") : "세션을 선택하거나 새 세션을 만드세요.", "conversation-empty"));
   const retained = new Set(ordered);
-  for (const child of [...messages.children]) if (!retained.has(child)) child.remove();
-  for (const [index, node] of ordered.entries()) if (messages.children[index] !== node) messages.insertBefore(node, messages.children[index] || null);
+  for (const child of [...transcript.children]) if (!retained.has(child)) child.remove();
+  for (const [index, node] of ordered.entries()) if (transcript.children[index] !== node) transcript.insertBefore(node, transcript.children[index] || null);
   messages.scrollTop = changed && scrollPositions.has(identity) ? scrollPositions.get(identity) : follow ? messages.scrollHeight : scrollTop;
   $("#latest-messages").hidden = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 100;
 }
@@ -324,11 +338,9 @@ const historyStream = initHistoryStream({ onPage(identity, page) {
   if (histories.size > 20) histories.delete(histories.keys().next().value);
   if (`${session()?.id}:${session()?.cwd}` === identity) renderConversation();
 }, onError: message => { streamWarning = message; notice(message); } });
-const controls = initTerminal({ api, selected: session, onChange: renderDetail, onProgress: renderSessionStatus, onView: renderSessionView, onActivity: () => {
+const controls = initTerminal({ api, selected: session, onChange: renderDetail, onProgress: renderSessionStatus, onView: renderNativeInput, onActivity: () => {
   if (!document.hidden && !historyStream.live() && !activityTimer) activityTimer = setTimeout(() => { activityTimer = null; if (!document.hidden && !historyStream.live()) void loadHistory(); }, 250);
 } });
-$("#view-live").onclick = () => { historyViews.delete(session()?.id); renderSessionView(); };
-$("#view-history").onclick = () => { historyViews.add(session()?.id); renderSessionView(); };
 $("#connect-session").addEventListener("click", async () => {
   try {
     const spec = await api(`sessions/${encodeURIComponent(directSessionId)}/connection`, {});
@@ -364,18 +376,68 @@ new ResizeObserver(() => {
   $("#latest-messages").style.bottom = `${Math.max(0, detail.bottom - messages.bottom) + 14}px`;
 }).observe($("#messages"));
 $("#latest-messages").onclick = () => { $("#messages").scrollTop = $("#messages").scrollHeight; $("#latest-messages").hidden = true; };
-$("#message").addEventListener("input", () => { resizeComposer(); drafts.set(recipientKey(), $("#message").value); $("#send").disabled = !session() || sending || !$("#message").value.trim(); });
+function attachmentTarget() {
+  return session() ? { id: session().id, key: recipientKey() } : null;
+}
+async function saveAttachment(file, target) {
+  if (!file || !target || uploading || sending) return;
+  const { id, key } = target;
+  uploading = key;
+  attachmentFeedback = undefined;
+  renderAttachment();
+  try {
+    const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/attachments?${new URLSearchParams({ name: file.name })}`, {
+      method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error?.message ?? "파일을 저장하지 못했습니다.");
+    const input = $("#message");
+    const active = key === composerRecipient;
+    const draft = active ? input.value : drafts.get(key) ?? "";
+    const value = `${draft}${draft && !/\s$/.test(draft) ? "\n" : ""}${result.path}`;
+    if (value.length > input.maxLength) throw new Error(`입력 길이 제한으로 파일 경로를 추가하지 못했습니다. 저장 경로: ${result.path}`);
+    if (active) {
+      input.value = value;
+      input.dispatchEvent(new Event("input"));
+    } else drafts.set(key, value);
+    attachmentFeedback = { key, message: "파일 경로를 초안에 추가했습니다." };
+  } catch (error) {
+    attachmentFeedback = { key, message: error.message };
+  } finally {
+    uploading = undefined;
+    renderAttachment();
+  }
+}
+$("#attach").onclick = () => {
+  attachmentPicker = attachmentTarget();
+  $("#attachment-file").click();
+};
+$("#attachment-file").onchange = event => {
+  void saveAttachment(event.target.files[0], attachmentPicker);
+  event.target.value = "";
+  attachmentPicker = undefined;
+};
+$("#message").addEventListener("paste", event => {
+  const files = event.clipboardData?.files;
+  if (files?.length === 1 && files[0].type.startsWith("image/") && session() && !uploading && !sending) {
+    event.preventDefault();
+    void saveAttachment(files[0], attachmentTarget());
+  }
+});
+$("#message").addEventListener("input", () => { resizeComposer(); drafts.set(recipientKey(), $("#message").value); renderAttachment(); });
 $("#message").addEventListener("keydown", event => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (!$("#send").disabled) $("#query-form").requestSubmit(); }
 });
 $("#query-form").addEventListener("submit", async event => {
   event.preventDefault();
-  if (!session() || sending || !$("#message").value.trim()) return;
+  if ($("#send").disabled) return;
   const text = $("#message").value, recipient = recipientKey();
   sending = true; renderDetail();
   try {
     await controls.sendText(text);
-    if (recipient === recipientKey() && $("#message").value === text) { $("#message").value = ""; drafts.delete(recipient); }
+    if (recipient === recipientKey()) {
+      if ($("#message").value === text) { $("#message").value = ""; drafts.delete(recipient); }
+    } else if (drafts.get(recipient) === text) drafts.delete(recipient);
   } catch (error) { notice(error.message); }
   finally { sending = false; renderDetail(); }
 });

@@ -1,4 +1,5 @@
 import path from "node:path";
+import os from "node:os";
 import { DockOrderStore } from "./dock-order.mjs";
 import { applyOverviewOrder, reconcileOverviewOrder, moveOverviewSession, formatClaudeUsage, formatCodexUsage } from "./overview.mjs";
 import crypto from "node:crypto";
@@ -60,6 +61,42 @@ async function body(request, limit = 64 * 1024) {
   return value;
 }
 
+const ATTACHMENT_LIMIT = 20 * 1024 * 1024;
+
+async function saveAttachment(request, response, directory, name) {
+  if (!name || name === "." || name === ".." || /[\\/\p{Cc}]/u.test(name) || Buffer.byteLength(name) > 255) {
+    throw fail(400, "올바른 파일 이름이 필요합니다.");
+  }
+  if (request.headers["content-type"] !== "application/octet-stream") throw fail(415, "파일 바이트가 필요합니다.");
+  const tooLarge = () => {
+    response.setHeader("Connection", "close");
+    return fail(413, "첨부 파일은 20 MiB까지 저장할 수 있습니다.");
+  };
+  if (Number(request.headers["content-length"]) > ATTACHMENT_LIMIT) throw tooLarge();
+
+  const pieces = [];
+  let size = 0;
+  // An early return from this iterator leaves the socket available for the 413.
+  for await (const piece of request.iterator({ destroyOnReturn: false })) {
+    size += piece.length;
+    if (size > ATTACHMENT_LIMIT) throw tooLarge();
+    pieces.push(piece);
+  }
+  if (!request.complete || response.destroyed) throw fail(400, "파일 전송이 중단됐습니다.");
+
+  await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+  const upload = await fs.mkdtemp(path.join(directory, "upload-"));
+  const filename = path.join(upload, name);
+  try {
+    await fs.writeFile(filename, Buffer.concat(pieces, size), { flag: "wx", mode: 0o600 });
+    if (response.destroyed) throw fail(400, "파일 전송이 중단됐습니다.");
+    return filename;
+  } catch (error) {
+    await fs.rm(upload, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 const workspaceOf = session => path.resolve(session.projectCwd || session.cwd);
 
 function publicSession(session) {
@@ -70,7 +107,8 @@ function publicSession(session) {
 
 // Native providers own sessions and decisions; the web attaches their frontend.
 export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, port = 4317,
-  token = crypto.randomBytes(32).toString("hex"), now = Date.now, settingsStore = new WagaSettingsStore(), workflowStore = new WorkflowStore(), executionStore = new ExecutionStore(), runStore = new RunStore(), workStore = new WorkStore(), orderStore = new DockOrderStore(), launch = launchWorkflow, running = workflowRunning, assistant = new WorkAssistant({ store: workStore }), terminalFactory } = {}) {
+  token = crypto.randomBytes(32).toString("hex"), now = Date.now, settingsStore = new WagaSettingsStore(), workflowStore = new WorkflowStore(), executionStore = new ExecutionStore(), runStore = new RunStore(), workStore = new WorkStore(), orderStore = new DockOrderStore(), launch = launchWorkflow, running = workflowRunning, assistant = new WorkAssistant({ store: workStore }), terminalFactory,
+  attachmentsDirectory = path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state"), "wattari-gattari", "attachments") } = {}) {
   if (!bridge) throw new TypeError("A session bridge is required");
   const assets = new Map(await Promise.all([...ASSETS].map(async ([route, [file, type]]) =>
     [route, { type, data: await fs.readFile(file instanceof URL ? file : new URL(`./web/${file}`, import.meta.url)) }])));
@@ -330,6 +368,13 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
           provider, label: format(providerUsage[provider]), observedAt: providerUsage[provider]?.observedAt ?? null,
         }));
         json(response, 200, { sessions: orderedSessions(sessions).map(publicSession), warnings, cwd, usage }); return;
+      }
+      const attachmentMatch = /^\/api\/sessions\/([^/]+)\/attachments$/.exec(url.pathname);
+      if (request.method === "POST" && attachmentMatch) {
+        const id = decodeURIComponent(attachmentMatch[1]);
+        if (!(await discover()).sessions.some(row => row.id === id)) throw fail(404, "세션을 찾을 수 없습니다.");
+        const filename = await saveAttachment(request, response, path.resolve(attachmentsDirectory), url.searchParams.get("name"));
+        json(response, 201, { path: filename }); return;
       }
       const actionMatch = /^\/api\/sessions\/([^/]+)\/(order|rename|archive|connection|terminal)$/.exec(url.pathname);
       if (request.method === "POST" && actionMatch) {

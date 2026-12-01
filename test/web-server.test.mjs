@@ -53,6 +53,49 @@ async function fixture(t, overrides = {}, options = {}) {
     post: (route, value, headers = {}) => request(route, value, { Cookie: cookie, ...headers }), cookie };
 }
 
+test("attachments require a local authenticated session and save exact bytes to unique private paths", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "waga-web-attachment-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const attachmentsDirectory = path.join(root, "attachments");
+  const f = await fixture(t, {}, { attachmentsDirectory });
+  const bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 255]);
+  const upload = (name, { target = id, cookie = f.cookie, origin = f.web.origin, body = bytes,
+    type = "application/octet-stream" } = {}) => fetch(
+    `${f.web.origin}/api/sessions/${encodeURIComponent(target)}/attachments?${new URLSearchParams({ name })}`,
+    { method: "POST", headers: { Cookie: cookie, Origin: origin, "Content-Type": type }, body, duplex: "half" },
+  );
+  assert.equal((await upload("shot.png", { cookie: "" })).status, 401);
+  assert.equal((await upload("shot.png", { origin: "" })).status, 403);
+  assert.equal((await upload("shot.png", { origin: "http://other.test" })).status, 403);
+  assert.equal((await upload("shot.png", { target: "codex:unknown" })).status, 404);
+  assert.equal((await upload("shot.png", { type: "image/png" })).status, 415);
+  for (const name of ["../shot.png", "..\\shot.png", ".", "..", "shot\u0000.png", "가".repeat(86)]) {
+    assert.equal((await upload(name)).status, 400);
+  }
+  assert.equal((await upload("large.png", { body: Buffer.alloc(20 * 1024 * 1024 + 1) })).status, 413);
+  async function* oversizedChunks() {
+    const chunk = Buffer.alloc(1024 * 1024);
+    for (let i = 0; i < 21; i++) yield chunk;
+  }
+  assert.equal((await upload("chunked.png", { body: oversizedChunks() })).status, 413);
+  assert.deepEqual(await fs.readdir(root), []);
+
+  const saved = await Promise.all([upload("화면.png"), upload("화면.png")].map(async pending => {
+    const response = await pending;
+    assert.equal(response.status, 201);
+    return (await response.json()).path;
+  }));
+  assert.notEqual(saved[0], saved[1]);
+  for (const file of saved) {
+    const directory = path.dirname(file);
+    assert.equal(path.dirname(directory), attachmentsDirectory);
+    assert.equal(path.basename(file), "화면.png");
+    assert.equal((await fs.stat(directory)).mode & 0o777, 0o700);
+    assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
+    assert.deepEqual(await fs.readFile(file), bytes);
+  }
+});
+
 test("web requires local authentication and same-origin JSON for mutations", async t => {
   let submitted = 0;
   const f = await fixture(t, { ask: async () => { submitted++; return { reply: "ok" }; } });

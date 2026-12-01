@@ -34,7 +34,6 @@ main{width:100%;flex:1;min-height:0;display:grid;grid-template-columns:290px min
 .session-content{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
 .session-heading{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:22px 28px 12px;flex-shrink:0}
 .session-heading>div:first-child{min-width:0}.session-heading h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#session-status{margin:6px 0 0;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .session-actions{display:flex;gap:6px;flex-shrink:0}.session-actions button{font-size:11px;background:transparent;padding:7px 10px}
 #detail{display:flex;flex-direction:column;flex:1;min-height:0;position:relative}
 .messages{flex:1;min-height:90px;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:28px max(24px,calc((100% - 860px)/2)) 24px}
@@ -46,6 +45,16 @@ main{width:100%;flex:1;min-height:0;display:grid;grid-template-columns:290px min
 .bubble.activity{margin:6px 0;color:var(--muted);font-size:12px}.bubble.activity summary{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 0}
 .bubble.activity[data-state=running] summary{color:#a2cee6}.bubble.activity[data-state=error] summary{color:#efb37c}
 .bubble.activity pre{max-height:300px;overflow:auto;margin:6px 0 12px;padding:12px;background:#151f28;border:1px solid var(--line);border-radius:6px}
+.bubble.user>small{color:#a7dbff}.bubble.assistant>small{color:#aee8cc}
+.bubble.activity[data-state=completed] summary{color:#aee8cc}
+.bubble.activity .activity-preview{margin:0 0 8px 12px;color:#c6dbe7;white-space:pre-wrap}
+.bubble.activity details[open]+.activity-preview{display:none}
+.conversation-status{margin:12px 0 0;padding:4px 0 4px 10px;border-left:2px solid currentColor;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.conversation-status[data-state=working]{color:#a7dbff}
+.conversation-status[data-state=done]{color:#aee8cc}
+.conversation-status[data-state=needs-input],.conversation-status[data-state=error]{color:#ffc28b}
+.composer #attach{background:#253946;color:#d9edfa;border-color:#4f6b7d}
+.composer #attach:hover{background:#344d5d}
 .older-messages{display:block;margin:0 auto 24px;font-size:12px}.operation-status{font-size:12px;color:var(--muted);padding:8px 28px;flex-shrink:0;max-height:100px;overflow:auto;overflow-wrap:anywhere}.operation-status button{font-size:11px;margin-left:12px}
 #latest-messages{position:absolute;bottom:144px;left:50%;transform:translateX(-50%);z-index:2;border-radius:20px;box-shadow:0 5px 20px #0006;font-size:12px}
 #query-form{flex-shrink:0;padding:14px max(24px,calc((100% - 860px)/2)) 18px;background:var(--bg)}
@@ -56,18 +65,11 @@ main{width:100%;flex:1;min-height:0;display:grid;grid-template-columns:290px min
 #session-question{display:flex;flex-direction:column;gap:10px;flex:0 1 auto;min-height:70px;margin:0 max(24px,calc((100% - 860px)/2));padding:16px;border:1px solid #627f70;border-radius:10px;background:#1c2822;max-height:min(45vh,calc(100% - 214px));overflow:auto}
 #question-text{flex:1;min-height:40px;max-height:20vh;overflow:auto;margin:0;white-space:pre-wrap;font-family:inherit;font-size:13px;line-height:1.5}
 #question-choices{display:flex;align-items:center;flex-wrap:wrap;gap:8px;flex-shrink:0}#question-choices details button{display:block;margin-top:8px;max-width:100%}#question-choices button{text-align:left;white-space:pre-line}#question-choices button:first-child{border-color:var(--accent)}
-#session-views{display:flex;gap:6px;padding:4px clamp(8px,3vw,24px);flex-shrink:0}
-#session-views button{font-size:12px;padding:3px 8px}
-#session-views button[aria-pressed=true]{border-color:var(--accent)}
-#session-display{display:grid;grid-template: minmax(0,1fr) / minmax(0,1fr);flex:1;min-height:0}
-#session-display> *{grid-area:1 / 1;min-height:0;min-width:0}
-#messages[inert]{visibility:hidden}
-#session-display:has(#messages[inert])+#latest-messages{display:none}
 #native-fallback{display:flex;flex-direction:column;overflow:hidden;margin:0 clamp(4px,2vw,16px)}
-#native-input-hint{margin:0;padding:4px 8px;font-size:12px}
-#terminal-viewport{display:flex;flex-direction:column-reverse;flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;background:#11181d}
+.native-input-hint{margin:0;padding:4px 8px;font-size:12px}
+#terminal-viewport{display:flex;flex-direction:column-reverse;max-height:min(400px,45vh);overflow:auto;overscroll-behavior:contain;background:#11181d}
 #terminal-screen{width:max-content;flex:none}
-/* Keep xterm laid out while history is visible. */
+/* Keep xterm measurable while its inline input is unavailable. */
 #native-fallback[hidden]{display:block!important;position:fixed;left:-20000px;top:0;width:1100px;height:600px;visibility:hidden;pointer-events:none}
 dialog{background:var(--panel);color:var(--text);border:1px solid #425867;border-radius:12px;padding:24px;width:min(560px,calc(100vw - 32px));max-height:85dvh;overflow:auto;box-shadow:0 24px 100px #0008}dialog::backdrop{background:#0009;backdrop-filter:blur(3px)}
 dialog input,dialog textarea,dialog select{width:100%}.actions{display:flex;justify-content:end;gap:8px;margin-top:24px}
@@ -75,6 +77,6 @@ dialog input,dialog textarea,dialog select{width:100%}.actions{display:flex;just
 @media(min-width:1600px){main{grid-template-columns:320px minmax(0,1fr)}}
 @media(max-width:900px){.session-heading{align-items:start;gap:8px;padding:18px 18px 10px}.session-actions{gap:4px}.session-actions button{font-size:10px;padding:6px}.session-heading h1{font-size:16px}}
 @media(max-width:800px){main{display:flex}.session-content{flex:1;width:100%}#toggle-sessions{display:block;font-size:12px}#session-sidebar{display:none;position:fixed;left:0;top:58px;bottom:0;width:min(330px,90vw);z-index:8;box-shadow:20px 0 50px #0009}.sessions-open #session-sidebar{display:flex}.messages{padding:20px 18px}#query-form{padding:12px 16px 14px}.bubble.user{max-width:94%}.order-help{font-size:11px}}
-@media(max-width:650px){header{padding:8px 12px;gap:8px;flex-wrap:wrap;min-height:54px}.brand{font-size:21px;margin-right:0}#provider-usage{order:5;flex-basis:100%;flex-direction:column;font-size:10px;gap:3px}#connection{font-size:10px}#session-sidebar{top:0;padding-top:20px}.session-heading{flex-wrap:wrap;padding:16px 16px 8px}.session-heading>div:first-child{width:100%}.session-heading h1{font-size:15px}.session-actions{margin-left:auto}.session-heading #session-status{font-size:10px}.bubble{font-size:13px;margin-bottom:20px}.bubble.user{padding:12px 14px}.composer textarea{font-size:13px}.composer button{padding:8px 10px;font-size:12px}#notice{padding:8px 12px;font-size:12px}#session-question{margin:0 12px}#question-choices{align-items:stretch}#question-choices button{width:100%}
+@media(max-width:650px){header{padding:8px 12px;gap:8px;flex-wrap:wrap;min-height:54px}.brand{font-size:21px;margin-right:0}#provider-usage{order:5;flex-basis:100%;flex-direction:column;font-size:10px;gap:3px}#connection{font-size:10px}#session-sidebar{top:0;padding-top:20px}.session-heading{flex-wrap:wrap;padding:16px 16px 8px}.session-heading>div:first-child{width:100%}.session-heading h1{font-size:15px}.session-actions{margin-left:auto}.bubble{font-size:13px;margin-bottom:20px}.bubble.user{padding:12px 14px}.composer textarea{font-size:13px}.composer button{padding:8px 10px;font-size:12px}#notice{padding:8px 12px;font-size:12px}#session-question{margin:0 12px}#question-choices{align-items:stretch}#question-choices button{width:100%}
 dialog{padding:18px}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}

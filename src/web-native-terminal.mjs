@@ -48,6 +48,7 @@ export async function sharedNativeTerminal(spec, { target, observe = false, sock
   if (!binding && spec.reuseOnly) throw new Error("Claude interactive terminal is unmanaged or has exited; it cannot be restarted here.");
   if (!binding) {
     const command = shellCommand("env", ["WAGA_WAIT_FOR_VISIBLE=0", "CLAUDE_CODE_TMUX_TRUECOLOR=1",
+      ...(provider === "codex" ? ["WAGA_CODEX_TERMINAL_STYLE=1"] : []),
       process.execPath, host, provider, target, "--", spec.command, ...spec.args]);
     // A unique retained name is also the dock's atomic admission point. Set the
     // identity in the same tmux queue, before another opener can use the pane.
