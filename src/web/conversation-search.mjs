@@ -120,7 +120,7 @@ export function initConversationSearch({ api, sessionId, openResult }) {
 
   document.querySelector("#open-conversation-search").addEventListener("click", open);
   document.addEventListener("keydown", event => {
-    if (event.defaultPrevented || event.isComposing || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey
+    if (event.defaultPrevented || event.isComposing || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
       || (event.code !== "KeyF" && event.key.toLowerCase() !== "f")) return;
     const active = document.querySelector("dialog[open]");
     if (active && active !== dialog) return;
