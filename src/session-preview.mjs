@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import { claudeHistoryMessage, claudeConversationRecord, mergeHistoryMessages } from "./session-history.mjs";
+import { claudeHistoryMessage, claudeHumanInput, claudeConversationRecord, mergeHistoryMessages } from "./session-history.mjs";
 import { watchHistoryFile } from "./history-stream.mjs";
 import { claudeTranscriptPath, resolveClaudeConfigDirectory } from "./providers/claude-paths.mjs";
 
@@ -41,10 +41,9 @@ function acceptClaudeLine(line, session, result) {
   try { row = JSON.parse(line); } catch { result.skipped = true; return; }
   if (!row || typeof row !== "object") { result.skipped = true; return; }
   if (row.sessionId !== session.sessionId || row.isSidechain || row.isMeta) return;
-  if (row.type === "user" && !result.input && (!row.origin || row.origin.kind === "human") && !row.toolUseResult) {
-    const content = row.message?.content;
-    const toolResult = Array.isArray(content) && content.some((block) => block?.type === "tool_result");
-    if (!toolResult && (typeof content === "string" || Array.isArray(content))) result.input = messageText(content) || "[텍스트 없는 입력]";
+  if (!result.input) {
+    const content = claudeHumanInput(row);
+    if (typeof content === "string" || Array.isArray(content)) result.input = messageText(content) || "[텍스트 없는 입력]";
   }
   if (row.type === "assistant" && !result.output) result.output = messageText(row.message?.content);
 }
@@ -94,10 +93,14 @@ async function scanClaudeRange(file, start, end, session, signal, history = fals
   }
   if (history && start > 0) {
     const preceding = Buffer.alloc(1);
-    await file.read(preceding, 0, 1, start - 1);
+    signal?.throwIfAborted();
+    const { bytesRead } = await file.read(preceding, 0, 1, start - 1);
+    if (!bytesRead) throw Object.assign(new Error("Transcript changed during read"), { code: "ESTALE" });
     if (preceding[0] !== 10) {
-      // Leave the partial leading record for the next page, whose end is the
-      // earliest complete record boundary. Only oversized records are skipped.
+      // Retry a leading fragment from its end on the next page. If the record
+      // already fills this entire page, it exceeds the payload limit. Move
+      // inside it so subsequent pages discard the rest as a trailing fragment.
+      if (result.cursor === end) result.cursor = start;
       if (result.cursor === start) result.skipped = true;
       return result;
     }
@@ -126,7 +129,7 @@ export async function readClaudeHistory(session, { homeDirectory, configDirector
       if (!parts || Number(parts[1]) !== stat.dev || Number(parts[2]) !== stat.ino || Number(parts[3]) > stat.size) throw Object.assign(new Error("대화 기록이 변경되었습니다. 다시 불러와 주세요."), { status: 409 });
       end = Number(parts[3]);
     }
-    const result = await scanClaudeRange(file, Math.max(0, end - 4 * 1024 * 1024), end, session, signal, true, mapRecord ?? (activities ? claudeConversationRecord : claudeHistoryMessage));
+    const result = await scanClaudeRange(file, Math.max(0, end - (MAX_RECORD_BYTES + 1)), end, session, signal, true, mapRecord ?? (activities ? claudeConversationRecord : claudeHistoryMessage));
     const messages = result.messages.reverse();
     return { messages: activities && !mapRecord ? mergeHistoryMessages(messages) : messages, nextCursor: result.cursor > 0 ? `${stat.dev}:${stat.ino}:${result.cursor}` : null, skipped: result.skipped };
   } finally { await file.close(); }

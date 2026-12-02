@@ -363,6 +363,7 @@ test("Claude history includes a human prompt consumed during a turn and its publ
       content: [{ type: "text", text: "I will use the current file." }],
     } },
   ].map(row => JSON.stringify(row)).join("\n") + "\n");
+  assert.equal((await readClaudePreview(session, setup)).input, pending.attachment.prompt);
   for (const activities of [false, true]) {
     const { messages } = await readClaudeHistory(session, { ...setup, activities });
     assert.deepEqual(messages, [
@@ -384,6 +385,33 @@ test("Claude history does not lose a complete message crossing the page I/O boun
   const older = await readClaudeHistory(session, { ...setup, cursor: latest.nextCursor });
   assert.equal(older.messages[0]?.id, "before-boundary");
   assert.equal(older.messages[0]?.text, first.message.content);
+});
+
+test("Claude history advances past an oversized record while preserving a record at the size limit", async t => {
+  const { readClaudeHistory } = await import("../src/session-preview.mjs");
+  const [user, assistant] = fixture.trim().split("\n").map(line => JSON.parse(line));
+  const limit = 4 * 1024 * 1024;
+  const boundary = { ...user, uuid: "at-size-limit", message: { ...user.message, content: "" } };
+  boundary.message.content = "x".repeat(limit - Buffer.byteLength(JSON.stringify(boundary)));
+  const setup = await transcript(t, [
+    { ...user, uuid: "before-oversized" },
+    { ...user, uuid: "oversized", message: { ...user.message, content: "x".repeat(2 * limit) } },
+    boundary,
+    { ...assistant, uuid: "after-oversized" },
+  ].map(row => JSON.stringify(row)).join("\n") + "\n");
+  const seen = new Set();
+  let cursor, messages = [], skipped = false;
+  do {
+    assert.equal(seen.has(cursor), false, "pagination must not repeat a cursor");
+    seen.add(cursor);
+    const page = await readClaudeHistory(session, { ...setup, cursor });
+    messages = [...page.messages, ...messages];
+    skipped ||= page.skipped;
+    cursor = page.nextCursor;
+  } while (cursor);
+  assert.deepEqual(messages.map(row => row.id), ["before-oversized", boundary.uuid, "after-oversized"]);
+  assert.equal(messages[1].text, boundary.message.content);
+  assert.equal(skipped, true);
 });
 
 test("Claude watches real transcript appends and replacement, showing tool activity before any answer", { timeout: 5_000 }, async t => {
