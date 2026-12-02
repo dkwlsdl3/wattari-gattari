@@ -79,14 +79,19 @@ const TEXT_PREVIEW_LIMIT = 512 * 1024;
 const imageTypes = new Map([
   [".png", "image/png"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".webp", "image/webp"],
 ]);
-const textExtensions = new Set([
-  ".sh", ".json", ".jsonl", ".md", ".txt", ".log", ".js", ".mjs", ".cjs",
-  ".ts", ".tsx", ".jsx", ".css", ".html", ".py", ".rs", ".toml", ".yaml", ".yml",
+const textLanguages = new Map([
+  [".sh", "bash"], [".json", "json"], [".jsonl", ""], [".md", "markdown"], [".txt", ""], [".log", ""],
+  [".js", "javascript"], [".mjs", "javascript"], [".cjs", "javascript"], [".jsx", "javascript"],
+  [".ts", "typescript"], [".tsx", "typescript"], [".css", "css"], [".html", "xml"],
+  [".py", "python"], [".rs", "rust"], [".toml", "ini"], [".yaml", "yaml"], [".yml", "yaml"],
 ]);
 const isImage = filename => imageTypes.has(path.extname(filename).toLowerCase());
-function previewType(filename) {
+function previewFormat(filename) {
   const extension = path.extname(filename).toLowerCase();
-  return imageTypes.get(extension) ?? (textExtensions.has(extension) ? "text/plain; charset=utf-8" : undefined);
+  const type = imageTypes.get(extension);
+  if (type) return { type };
+  const language = textLanguages.get(extension);
+  if (language !== undefined) return { type: "text/plain; charset=utf-8", language };
 }
 const uploadId = /^upload-[a-zA-Z0-9]{6}$/;
 const imagePreview = id => `/api/attachment-images/${id}`;
@@ -142,11 +147,8 @@ async function reviewArtifacts(directory, rows, spans, session, works) {
 
 const previewNotFound = () => fail(404, "미리 볼 수 있는 파일을 찾을 수 없습니다.");
 
-async function readPreviewFile(file, { canonical }) {
+async function readPreviewFile(file, { canonical, limit }) {
   try {
-    const type = file && previewType(file);
-    if (!type) throw previewNotFound();
-    const limit = type.startsWith("image/") ? ATTACHMENT_LIMIT : TEXT_PREVIEW_LIMIT;
     const handle = await fs.open(file, fsFlags.O_RDONLY | fsFlags.O_NOFOLLOW | fsFlags.O_NONBLOCK);
     try {
       const info = await handle.stat();
@@ -157,7 +159,7 @@ async function readPreviewFile(file, { canonical }) {
       for await (const piece of handle.createReadStream({ start: 0, end: limit, autoClose: false })) pieces.push(piece);
       const data = Buffer.concat(pieces);
       if (data.length > limit) throw previewNotFound();
-      return { type, data };
+      return data;
     } finally { await handle.close(); }
   } catch (error) {
     if (["ENOENT", "ENOTDIR", "ELOOP", "EACCES"].includes(error.code)) throw previewNotFound();
@@ -606,15 +608,17 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
       const imageMatch = /^\/api\/attachment-images\/(upload-[a-zA-Z0-9]{6})$/.exec(url.pathname);
       if (request.method === "GET" && (imageMatch || url.pathname === "/api/file-preview")) {
         const filename = imageMatch ? await attachmentImageFile(attachmentRoot, imageMatch[1]) : url.searchParams.get("path");
-        if (!filename || !path.isAbsolute(filename) || !previewType(filename)) throw previewNotFound();
+        const format = filename && path.isAbsolute(filename) && previewFormat(filename);
+        if (!format) throw previewNotFound();
         const attachment = imageMatch || await resolveAttachmentImage(attachmentRoot, filename);
         if (!attachment && !await registeredPreview(filename, attachmentRoot)) {
           const session = !isImage(filename) && (await discover()).sessions.find(row => row.id === url.searchParams.get("session"));
           if (!session || !await trackedTextFile(filename, session)) throw previewNotFound();
         }
-        const preview = await readPreviewFile(filename, { canonical: !attachment });
-        response.writeHead(200, { "Content-Type": preview.type, "Cross-Origin-Resource-Policy": "same-origin" });
-        response.end(preview.data); return;
+        const data = await readPreviewFile(filename, { canonical: !attachment, limit: isImage(filename) ? ATTACHMENT_LIMIT : TEXT_PREVIEW_LIMIT });
+        if (format.language) response.setHeader("X-Waga-Preview-Language", format.language);
+        response.writeHead(200, { "Content-Type": format.type, "Cross-Origin-Resource-Policy": "same-origin" });
+        response.end(data); return;
       }
       const actionMatch = /^\/api\/sessions\/([^/]+)\/(order|rename|archive|connection|terminal)$/.exec(url.pathname);
       if (request.method === "POST" && actionMatch) {

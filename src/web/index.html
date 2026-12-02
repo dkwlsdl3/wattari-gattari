@@ -72,7 +72,13 @@
     <h2 id="file-preview-heading">파일 미리보기</h2>
     <p id="preview-file-name" class="muted"></p>
     <img id="preview-image" alt="" hidden>
-    <pre id="preview-text" tabindex="0" hidden></pre>
+    <button id="preview-json-format" type="button" hidden>들여쓰기 보기</button>
+    <div id="preview-text" tabindex="0" hidden>
+      <div class="preview-source">
+        <pre id="preview-line-numbers" aria-hidden="true"></pre>
+        <pre><mark id="preview-line" aria-hidden="true" hidden></mark><code id="preview-code"></code></pre>
+      </div>
+    </div>
     <p id="preview-file-status" role="status"></p>
     <div class="actions"><button type="button" data-close="file-preview">닫기</button></div>
   </dialog>

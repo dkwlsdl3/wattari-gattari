@@ -3,7 +3,7 @@ import { initTerminal } from "./terminal.mjs";
 import { DraftStore } from "./drafts.mjs";
 import { conversationItems, mergeMessages } from "./conversation.mjs";
 import { initHistoryStream, mergeLatestHistory } from "./history-stream.mjs";
-import { formatCommand, formatMarkdown, formatToolOutput } from "./format.mjs";
+import { formatCommand, formatFileSource, formatMarkdown, formatToolOutput } from "./format.mjs";
 import { initSettings } from "./settings.mjs";
 import { initImageEditor } from "./image-editor.mjs";
 const $ = selector => document.querySelector(selector);
@@ -749,7 +749,34 @@ new ResizeObserver(() => {
 }).observe($("#messages"));
 $("#latest-messages").onclick = () => { $("#messages").scrollTop = $("#messages").scrollHeight; $("#latest-messages").hidden = true; };
 const filePreview = $("#file-preview"), previewImage = $("#preview-image"), previewText = $("#preview-text"), previewStatus = $("#preview-file-status");
-let previewRequest, previewImageURL;
+const previewCode = $("#preview-code"), previewNumbers = $("#preview-line-numbers"), previewLine = $("#preview-line");
+const previewJsonFormat = $("#preview-json-format");
+let previewRequest, previewImageURL, previewSource;
+function renderFileSource() {
+  const { text, language, line, indented, formatted } = previewSource;
+  const source = formatted ? indented : text;
+  const lineCount = source.split("\n").length;
+  previewCode.innerHTML = formatFileSource(source, language);
+  previewNumbers.textContent = Array.from({ length: lineCount }, (_, index) => index + 1).join("\n");
+  previewJsonFormat.hidden = indented === undefined;
+  previewJsonFormat.textContent = formatted ? "원본 보기" : "들여쓰기 보기";
+  previewText.hidden = false;
+  const jump = !formatted && Number.isSafeInteger(line) && line > 0;
+  previewStatus.textContent = jump && line > lineCount ? `${line}번째 줄을 찾을 수 없습니다.` : "";
+  previewLine.hidden = !(jump && line <= lineCount);
+  previewText.scrollTop = 0;
+  previewText.scrollLeft = 0;
+  if (!previewLine.hidden) {
+    previewLine.dataset.line = String(line);
+    previewLine.style.setProperty("--preview-line", line);
+    previewLine.scrollIntoView({ block: "center", inline: "nearest" });
+  } else delete previewLine.dataset.line;
+}
+previewJsonFormat.addEventListener("click", () => {
+  previewSource.formatted = !previewSource.formatted;
+  renderFileSource();
+});
+
 $("#transcript").addEventListener("click", async event => {
   const link = event.target.closest("a[data-file-preview]");
   if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -758,6 +785,7 @@ $("#transcript").addEventListener("click", async event => {
   $("#preview-file-name").textContent = link.textContent.trim();
   previewImage.hidden = true;
   previewText.hidden = true;
+  previewJsonFormat.hidden = true;
   previewStatus.textContent = "파일 불러오는 중…";
   filePreview.showModal();
   const controller = new AbortController();
@@ -776,21 +804,14 @@ $("#transcript").addEventListener("click", async event => {
     }
     const text = await file.text();
     if (controller.signal.aborted) return;
-    const line = Number(link.dataset.previewLine);
-    const lines = Number.isSafeInteger(line) && line > 0 ? text.split("\n") : [];
-    previewText.textContent = text;
-    previewText.hidden = false;
-    previewStatus.textContent = "";
-    if (lines.length >= line) {
-      const target = el("mark", lines[line - 1]);
-      target.dataset.line = String(line);
-      previewText.replaceChildren(
-        line > 1 ? lines.slice(0, line - 1).join("\n") + "\n" : "",
-        target,
-        line < lines.length ? "\n" + lines.slice(line).join("\n") : "",
-      );
-      target.scrollIntoView({ block: "center", inline: "nearest" });
-    } else if (lines.length) previewStatus.textContent = `${line}번째 줄을 찾을 수 없습니다.`;
+    const language = response.headers.get("X-Waga-Preview-Language");
+    let indented;
+    if (language === "json") {
+      try { indented = JSON.stringify(JSON.parse(text), null, 2); }
+      catch { /* Preserve malformed JSON as original text. */ }
+    }
+    previewSource = { text, language, line: Number(link.dataset.previewLine), indented, formatted: false };
+    renderFileSource();
   } catch (error) {
     if (!controller.signal.aborted) previewStatus.textContent = error.message;
   } finally {
@@ -811,7 +832,9 @@ filePreview.addEventListener("close", () => {
     URL.revokeObjectURL(previewImageURL);
     previewImageURL = undefined;
   }
-  previewText.replaceChildren();
+  previewSource = undefined;
+  previewCode.replaceChildren();
+  previewNumbers.replaceChildren();
 });
 
 function attachmentTarget() {

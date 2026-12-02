@@ -1,13 +1,16 @@
 import MarkdownIt from "/markdown-it.mjs";
 import hljs from "/highlight.mjs";
 
-function highlight(source, language) {
-  return language && source.length <= 12_000 && hljs.getLanguage(language)
+function highlight(source, language, limit = 12_000) {
+  return language && source.length <= limit && hljs.getLanguage(language)
     ? hljs.highlight(source, { language, ignoreIllegals: true }).value
     : "";
 }
 
-const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true, highlight });
+const markdown = new MarkdownIt({
+  html: false, linkify: true, breaks: true,
+  highlight: (source, language) => highlight(source, language),
+});
 function localFileLink(value) {
   if (!value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return null;
   const url = URL.parse(value, "file:///");
@@ -49,6 +52,10 @@ export function formatMarkdown(text, sessionId) {
 
 export function formatCommand(text) {
   return highlight(text, "bash") || markdown.utils.escapeHtml(text);
+}
+
+export function formatFileSource(text, language) {
+  return highlight(text, language, 128 * 1024) || markdown.utils.escapeHtml(text);
 }
 
 export function formatToolOutput(text) {

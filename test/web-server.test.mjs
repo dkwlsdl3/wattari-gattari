@@ -205,11 +205,13 @@ test("text previews read tracked project files and explicitly registered local f
   assert.equal((await f.get(route(report))).status, 404);
   const source = await f.get(route(script));
   assert.equal(source.headers.get("content-type"), "text/plain; charset=utf-8");
+  assert.equal(source.headers.get("x-waga-preview-language"), "bash");
   assert.equal(await source.text(), code);
 
   await fs.writeFile(path.join(root, "web-preview-files.json"), JSON.stringify([report, alias]));
   const registered = await f.get(route(report));
   assert.equal(registered.status, 200);
+  assert.equal(registered.headers.get("x-waga-preview-language"), "json");
   assert.equal(await registered.text(), json);
   assert.equal((await f.get(route(alias))).status, 404);
 });
