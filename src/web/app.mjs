@@ -749,29 +749,32 @@ new ResizeObserver(() => {
 }).observe($("#messages"));
 $("#latest-messages").onclick = () => { $("#messages").scrollTop = $("#messages").scrollHeight; $("#latest-messages").hidden = true; };
 const filePreview = $("#file-preview"), previewImage = $("#preview-image"), previewText = $("#preview-text"), previewStatus = $("#preview-file-status");
-let previewRequest;
+let previewRequest, previewImageURL;
 $("#transcript").addEventListener("click", async event => {
   const link = event.target.closest("a[data-file-preview]");
   if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  const image = link.dataset.filePreview === "image";
-  $("#file-preview-heading").textContent = image ? "이미지 미리보기" : "파일 미리보기";
+  $("#file-preview-heading").textContent = "파일 미리보기";
   $("#preview-file-name").textContent = link.textContent.trim();
   previewImage.hidden = true;
   previewText.hidden = true;
   previewStatus.textContent = "파일 불러오는 중…";
   filePreview.showModal();
-  if (image) {
-    previewImage.alt = link.textContent.trim();
-    previewImage.src = link.href;
-    return;
-  }
   const controller = new AbortController();
   previewRequest = controller;
   try {
     const response = await fetch(link.href, { signal: controller.signal });
     if (!response.ok) throw new Error(`미리보기를 열 수 없습니다 (${response.status}).`);
-    const text = await response.text();
+    const file = await response.blob();
+    if (controller.signal.aborted) return;
+    if (file.type.startsWith("image/")) {
+      $("#file-preview-heading").textContent = "이미지 미리보기";
+      previewImage.alt = link.textContent.trim();
+      previewImageURL = URL.createObjectURL(file);
+      previewImage.src = previewImageURL;
+      return;
+    }
+    const text = await file.text();
     if (controller.signal.aborted) return;
     const line = Number(link.dataset.previewLine);
     const lines = Number.isSafeInteger(line) && line > 0 ? text.split("\n") : [];
@@ -804,6 +807,10 @@ previewImage.addEventListener("error", () => {
 filePreview.addEventListener("close", () => {
   previewRequest?.abort();
   previewImage.removeAttribute("src");
+  if (previewImageURL) {
+    URL.revokeObjectURL(previewImageURL);
+    previewImageURL = undefined;
+  }
   previewText.replaceChildren();
 });
 

@@ -1,6 +1,5 @@
 import MarkdownIt from "/markdown-it.mjs";
 import hljs from "/highlight.mjs";
-import { previewType } from "./preview-types.mjs";
 
 function highlight(source, language) {
   return language && source.length <= 12_000 && hljs.getLanguage(language)
@@ -17,11 +16,8 @@ function localFileLink(value) {
   const reference = /^(?<file>.*?)(?::(?<line>[1-9][0-9]*))?$/.exec(url.pathname)?.groups;
   if (!reference) return null;
   try {
-    const path = decodeURIComponent(reference.file);
-    const type = previewType(path);
-    if (type) return { path, kind: type.startsWith("image/") ? "image" : "text", line: reference.line };
-  } catch { /* invalid percent encoding */ }
-  return null;
+    return { path: decodeURIComponent(reference.file), line: reference.line };
+  } catch { return null; }
 }
 markdown.validateLink = value => {
   const url = URL.parse(value);
@@ -36,11 +32,10 @@ markdown.renderer.rules.link_open = (tokens, index, options, { sessionId }, rend
       token.attrs = token.attrs.filter(([name]) => name !== "href");
       return renderer.renderToken(tokens, index, options);
     }
-    const params = new URLSearchParams({ path: file.path });
-    if (file.kind === "text") params.set("session", sessionId);
+    const params = new URLSearchParams({ path: file.path, session: sessionId });
     token.attrSet("href", `/api/file-preview?${params}`);
-    token.attrSet("data-file-preview", file.kind);
-    if (file.line && file.kind === "text") token.attrSet("data-preview-line", file.line);
+    token.attrSet("data-file-preview", "");
+    if (file.line) token.attrSet("data-preview-line", file.line);
     token.attrSet("aria-haspopup", "dialog");
   }
   token.attrSet("target", "_blank");

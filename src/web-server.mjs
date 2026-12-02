@@ -25,7 +25,6 @@ import { claudeConversationRecord, codexConversationItem, isCodexAnswerPhase } f
 import { WagaSettingsStore } from "./waga-settings.mjs";
 import { WebAppearanceStore } from "./web-appearance-store.mjs";
 import { spanChanges } from "./web/executions.mjs";
-import { previewType } from "./web/preview-types.mjs";
 import { GlobalDock } from "./global-dock.mjs";
 import { loadHosts, queryHost, queryHostHistory, remoteCommand } from "./global-hosts.mjs";
 
@@ -35,7 +34,6 @@ const ASSETS = new Map([
   ["/image-editor.mjs", ["image-editor.mjs", "text/javascript; charset=utf-8"]],
   ["/conversation.mjs", ["conversation.mjs", "text/javascript; charset=utf-8"]],
   ["/format.mjs", ["format.mjs", "text/javascript; charset=utf-8"]],
-  ["/preview-types.mjs", ["preview-types.mjs", "text/javascript; charset=utf-8"]],
   ["/theme.mjs", ["theme.mjs", "text/javascript; charset=utf-8"]],
   ["/fonts.mjs", ["fonts.mjs", "text/javascript; charset=utf-8"]],
   ["/settings.mjs", ["settings.mjs", "text/javascript; charset=utf-8"]],
@@ -78,7 +76,18 @@ async function body(request, limit = 64 * 1024) {
 
 const ATTACHMENT_LIMIT = 20 * 1024 * 1024;
 const TEXT_PREVIEW_LIMIT = 512 * 1024;
-const isImage = filename => previewType(filename)?.startsWith("image/") === true;
+const imageTypes = new Map([
+  [".png", "image/png"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".webp", "image/webp"],
+]);
+const textExtensions = new Set([
+  ".sh", ".json", ".jsonl", ".md", ".txt", ".log", ".js", ".mjs", ".cjs",
+  ".ts", ".tsx", ".jsx", ".css", ".html", ".py", ".rs", ".toml", ".yaml", ".yml",
+]);
+const isImage = filename => imageTypes.has(path.extname(filename).toLowerCase());
+function previewType(filename) {
+  const extension = path.extname(filename).toLowerCase();
+  return imageTypes.get(extension) ?? (textExtensions.has(extension) ? "text/plain; charset=utf-8" : undefined);
+}
 const uploadId = /^upload-[a-zA-Z0-9]{6}$/;
 const imagePreview = id => `/api/attachment-images/${id}`;
 
