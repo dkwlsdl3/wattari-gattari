@@ -35,13 +35,17 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
     host.replaceChildren(); panel.hidden = true; question = null; answered = ""; hasFrame = false;
     onView();
   }
-  function input(data, question, ws = socket, workId) {
+  function input(data, question, ws = socket, { id: workId, attachmentId } = {}) {
     if (!ws || ws !== socket || ws.readyState !== WebSocket.OPEN) return Promise.reject(new Error("세션 연결을 확인해 주세요."));
     const id = ++inputId;
     const result = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { pending.delete(id); reject(new Error("입력 전달 확인 시간이 지났습니다. 전송 여부를 확인해 주세요.")); }, 5000);
+      const timer = setTimeout(() => {
+        const error = new Error("입력 전달 확인 시간이 지났습니다. 다시 보내기 전에 네이티브 세션의 전송 여부와 입력창을 확인해 주세요.");
+        release(error);
+        notify(error.message);
+      }, 5000);
       pending.set(id, { resolve, reject, timer });
-      ws.send(JSON.stringify({ type: "input", data, id, question, workId }));
+      ws.send(JSON.stringify({ type: "input", data, id, question, workId, attachmentId }));
     });
     result.catch(() => {});
     return result;
@@ -153,18 +157,18 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
     if (!ready || id !== selected()?.id || !connected || socket?.readyState !== WebSocket.OPEN) throw new Error("세션 연결을 확인해 주세요. 메시지는 전송하지 않았습니다.");
     if (nativeQuestion(lines(), selected().provider)) throw new Error("대기 중인 질문에 먼저 응답해 주세요. 작성한 메시지는 보관했습니다.");
     const ws = socket, current = generation;
-    const work = record ? await record() : null;
+    const recorded = record ? await record() : undefined;
     if (current !== generation || id !== selected()?.id) throw new Error("입력 대상이 변경됐습니다. 메시지는 전송하지 않았습니다.");
     if (nativeQuestion(lines(), selected().provider)) throw new Error("대기 중인 질문에 먼저 응답해 주세요. 작성한 메시지는 보관했습니다.");
     // xterm applies newline and bracketed-paste handling and emits onData synchronously.
     composingPaste = true;
     const readOnly = terminal.options.disableStdin;
     terminal.options.disableStdin = false;
-    try { terminal.paste(work?.deliveryText ?? value); }
+    try { terminal.paste(recorded?.deliveryText ?? value); }
     finally { composingPaste = false; terminal.options.disableStdin = readOnly; }
     await lastInput;
     if (current !== generation || id !== selected()?.id) throw new Error("입력 대상이 변경됐습니다. 작성한 메시지와 이전 세션의 입력창을 확인해 주세요.");
-    await input("\r", undefined, ws, work?.id);
+    await input("\r", undefined, ws, recorded ?? undefined);
     notify(""); return true;
   } };
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { initHistoryStream } from "../src/web/history-stream.mjs";
+import { initHistoryStream, mergeLatestHistory } from "../src/web/history-stream.mjs";
 import { mergeMessages, conversationItems } from "../src/web/conversation.mjs";
 
 test("session switching rejects queued old stream output and reconnect restores live state", () => {
@@ -24,4 +24,19 @@ test("partial response and tool result update existing conversation rows while r
   assert.deepEqual(rows.map(row => row.id), ["user", "call", "answer"]);
   assert.equal(rows[1].text, "run checks"); assert.equal(rows[1].output, "passed"); assert.equal(rows[1].label, "Bash");
   assert.equal(rows[2].text, "partial response complete");
+});
+
+test("fills a tail-page gap even when the tail updates an older tool call", async () => {
+  const call = { id: "tool", role: "activity", tool: "Bash", state: "running" };
+  const update = { id: "tool", role: "activity", state: "completed", output: "passed" };
+  const older = { id: "older", role: "user", text: "loaded before gap" };
+  const missing = { id: "middle", role: "assistant", text: "between snapshots" };
+  const newest = { id: "newest", role: "assistant", text: "latest snapshot" };
+  const history = { loaded: true, messages: [call, older], nextCursor: "before-old" };
+  const result = await mergeLatestHistory(history, { messages: [update, newest], nextCursor: "gap" }, async cursor => {
+    assert.equal(cursor, "gap");
+    return { messages: [older, missing], nextCursor: "before-old" };
+  });
+  assert.deepEqual(result.messages, [{ ...call, ...update }, older, missing, newest]);
+  assert.equal(result.nextCursor, history.nextCursor);
 });

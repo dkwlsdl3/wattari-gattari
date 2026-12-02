@@ -117,3 +117,24 @@ test('a late input acknowledgment after a session switch cannot submit the old d
   assert.deepEqual(previous.writes.map(message => message.data), ['old draft']);
   assert.deepEqual(current.writes.map(message => message.data), ['new draft', '\r']);
 });
+
+test('an expired paste receipt releases the connection and only a fresh explicit send can submit', async t => {
+  const { controls, connect, sockets } = fixture(t, 'idle');
+  const previous = await connect();
+  previous.ack = false;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const first = assert.rejects(controls.sendText('uncertain draft'), /전송 여부와 입력창을 확인/);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(5_000);
+  await first;
+  t.mock.timers.reset();
+  assert.deepEqual(previous.writes.map(message => message.data), ['uncertain draft']);
+  assert.equal(sockets.length, 1);
+  assert.equal(previous.readyState, 3);
+  const current = await connect();
+  await controls.sendText('new draft', async () => ({ attachmentId: 'attachment-a' }));
+  assert.deepEqual(current.writes.map(({ data, workId, attachmentId }) => ({ data, workId, attachmentId })), [
+    { data: 'new draft', workId: undefined, attachmentId: undefined },
+    { data: '\r', workId: undefined, attachmentId: 'attachment-a' },
+  ]);
+});

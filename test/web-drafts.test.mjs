@@ -38,3 +38,20 @@ test("disabled or corrupt browser storage keeps drafts usable in memory", () => 
   const drafts = new DraftStore({ getItem() { return "broken"; }, setItem() { throw new Error("denied"); } });
   drafts.set("key", "input"); assert.equal(drafts.get("key"), "input");
 });
+
+test("open tabs preserve each other's drafts and attachments and can clear a legacy draft", () => {
+  const attachment = { name: "화면.png", path: "/tmp/waga-proof/화면.png" };
+  const storage = new Map([["waga.drafts.v1", JSON.stringify([["codex:A", "이전 초안", [attachment]]])]]);
+  const api = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) };
+  const left = new DraftStore(api), right = new DraftStore(api);
+  left.set("codex:A", "수정한 초안");
+  right.set("claude:B", "다른 초안");
+  assert.deepEqual(new DraftStore(api).getFiles("codex:A"), [attachment]);
+  right.setFiles("codex:A", []);
+  assert.equal(left.get("codex:A"), "수정한 초안");
+  left.delete("codex:A");
+  const reloaded = new DraftStore(api);
+  assert.equal(reloaded.get("codex:A"), undefined);
+  assert.deepEqual(reloaded.getFiles("codex:A"), []);
+  assert.equal(reloaded.get("claude:B"), "다른 초안");
+});

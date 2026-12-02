@@ -2,7 +2,7 @@ import Sortable from "/sortable.mjs";
 import { initTerminal } from "./terminal.mjs";
 import { DraftStore } from "./drafts.mjs";
 import { conversationItems, mergeMessages } from "./conversation.mjs";
-import { initHistoryStream } from "./history-stream.mjs";
+import { initHistoryStream, mergeLatestHistory } from "./history-stream.mjs";
 import { formatCommand, formatMarkdown, formatToolOutput } from "./format.mjs";
 import { initSettings } from "./settings.mjs";
 import { initImageEditor } from "./image-editor.mjs";
@@ -15,7 +15,7 @@ let remoteHosts = [], hostView = "", refreshingHosts = false;
 let createOperationId = "";
 let sending = false, activityTimer, streamWarning = "";
 let directSessionId = "", composerRecipient = "", previewKey = "", previewIdentity = "", warning = "";
-let browserStorage; try { browserStorage = localStorage; } catch { browserStorage = { getItem() {}, setItem() {} }; }
+let browserStorage; try { browserStorage = localStorage; } catch {}
 const histories = new Map(), drafts = new DraftStore(browserStorage);
 const operations = new Map();
 const seenAttention = new Map();
@@ -51,12 +51,12 @@ function showSessionSidebar(open) {
   $("#toggle-sessions").setAttribute("aria-expanded", String(open));
 }
 async function selectSession(id) {
+  showSessionSidebar(false);
   if (directSessionId === id) return;
   if (id !== attentionTarget?.sessionId) attentionTarget = null;
   scrollPositions.set(previewIdentity, $("#messages").scrollTop);
   directSessionId = id;
   try { browserStorage.setItem("waga:selected-session", id); } catch {}
-  showSessionSidebar(false);
   notice(); render();
   openControls();
   await loadHistory();
@@ -356,7 +356,6 @@ function renderDetail() {
   controls.sync(directSessionId);
   historyStream.sync(ready && !document.hidden ? localSession() : null);
   if (composerRecipient !== recipientKey()) {
-    if (composerRecipient) drafts.set(composerRecipient, $("#message").value);
     composerRecipient = recipientKey(); $("#message").value = drafts.get(composerRecipient) ?? "";
     renderAttachmentList();
   }
@@ -414,7 +413,7 @@ async function openReview() {
   $("#open-review").setAttribute("aria-expanded", "true");
   items.replaceChildren(el("p", "산출물 확인 중…", "muted"));
   try {
-    const { artifacts, warning } = await api(`sessions/${encodeURIComponent(selected.id)}/review`);
+    const { artifacts, warning, attachmentsRecordedOnly } = await api(`sessions/${encodeURIComponent(selected.id)}/review`);
     if (reviewRequest !== request) return;
     items.replaceChildren();
     for (const artifact of artifacts) {
@@ -433,6 +432,7 @@ async function openReview() {
         content = el("pre", text);
         card.append(content);
       }
+      if (artifact.limited) card.append(el("p", "기록 한도로 일부만 표시합니다.", "muted"));
       const quote = el("button", "후속 지시에 넣기");
       quote.type = "button";
       // Moving pointer focus to the button would collapse the selected source text.
@@ -442,6 +442,9 @@ async function openReview() {
       items.append(card);
     }
     if (!artifacts.length) items.append(el("p", "최근 대화에 연결된 산출물이 없습니다.", "muted"));
+    if (attachmentsRecordedOnly && !artifacts.some(artifact => artifact.kind === "image")) {
+      items.append(el("p", "기록이 남은 웹 전송의 첨부 이미지가 표시됩니다.", "muted"));
+    }
     if (warning) items.append(el("p", warning, "muted"));
   } catch (error) {
     if (reviewRequest === request) items.replaceChildren(el("p", error.message, "muted"));
@@ -530,26 +533,52 @@ function renderConversation() {
   $("#latest-messages").hidden = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 100;
   focusAttention();
 }
-async function loadHistory(older = false) {
+async function loadHistory(older = false, streamedPage) {
   const selected = session(), identity = selected ? `${selected.id}:${selected.cwd}` : "";
   if (!selected || selected.hostId && (!selected.webHistory || !selected.hostReachable)) return;
   const current = histories.get(identity) ?? { messages: [], nextCursor: null, loading: false };
-  if (current.loading || (older && !current.nextCursor) || (!older && Date.now() - (current.lastReadAt ?? 0) < (selected.hostId ? 5000 : 750))) return;
+  if (streamedPage) current.latestPage = streamedPage;
+  if (current.loading || (older && !current.nextCursor)
+    || (!older && !streamedPage && Date.now() - (current.lastReadAt ?? 0) < (selected.hostId ? 5000 : 750))) return;
+  histories.set(identity, current);
+  if (histories.size > 20) histories.delete(histories.keys().next().value);
+  const isCurrent = () => session()?.id === selected.id && session()?.cwd === selected.cwd;
+  const readPage = cursor => api(`${sessionRoute(selected)}/messages${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
+  const showSkipped = page => { if (page.skipped && isCurrent()) notice("일부 로그 항목을 읽지 못했습니다."); };
+  const showError = error => { if (isCurrent()) notice(`대화 조회 실패: ${error.message}`); };
   current.lastReadAt = Date.now();
-  current.loading = true; histories.set(identity, current); if (!current.loaded || older) renderConversation();
-  const revision = current.revision ?? 0;
+  current.loading = true;
+  if (!current.loaded || older) renderConversation();
   const container = $("#messages"), oldHeight = container.scrollHeight, oldTop = container.scrollTop;
   try {
-    const page = await api(`${sessionRoute(selected)}/messages${older ? `?cursor=${encodeURIComponent(current.nextCursor)}` : ""}`);
-    const latest = histories.get(identity) ?? current;
-    const messages = older ? mergeMessages(page.messages, latest.messages) : latest.revision !== undefined && latest.revision !== revision ? latest.messages : mergeMessages(latest.messages, page.messages);
-    histories.set(identity, { ...latest, messages, nextCursor: older || !latest.loaded ? page.nextCursor : latest.nextCursor, loaded: true, loading: false, lastReadAt: current.lastReadAt });
-    if (histories.size > 20) histories.delete(histories.keys().next().value);
-    if (session()?.id !== selected.id || session()?.cwd !== selected.cwd) return;
-    renderConversation();
-    if (older) container.scrollTop = oldTop + container.scrollHeight - oldHeight;
-    if (page.skipped) notice("일부 로그 항목을 읽지 못했습니다.");
-  } catch (error) { const latest = histories.get(identity); if (latest) latest.loading = false; if (session()?.id === selected.id) { notice(`대화 조회 실패: ${error.message}`); renderConversation(); } }
+    if (!streamedPage) {
+      try {
+        const page = await readPage(older ? current.nextCursor : null);
+        if (older) {
+          current.messages = mergeMessages(page.messages, current.messages);
+          current.nextCursor = page.nextCursor;
+          if (isCurrent()) {
+            renderConversation();
+            container.scrollTop = oldTop + container.scrollHeight - oldHeight;
+          }
+          showSkipped(page);
+        } else current.latestPage ??= page;
+      } catch (error) { showError(error); }
+    }
+    while (current.latestPage && isCurrent()) {
+      const page = current.latestPage;
+      current.latestPage = null;
+      try {
+        const merged = await mergeLatestHistory(current, page, cursor => isCurrent() ? readPage(cursor) : null);
+        if (!merged) break;
+        Object.assign(current, merged, { loaded: true });
+        showSkipped(merged);
+      } catch (error) { showError(error); }
+    }
+  } finally {
+    current.loading = false;
+    if (isCurrent()) renderConversation();
+  }
 }
 
 async function refreshHosts() {
@@ -667,14 +696,12 @@ $("#session-list").addEventListener("keydown", event => {
   if (!hostView && sessionView === "project" && event.shiftKey && ["ArrowUp", "ArrowDown"].includes(event.key)) { const id = event.target.dataset.sessionId; if (id) { event.preventDefault(); void moveSession(id, event.key === "ArrowUp" ? "up" : "down"); } }
 });
 $("#toggle-sessions").addEventListener("click", () => showSessionSidebar(!document.body.classList.contains("sessions-open")));
+$("#close-sessions").addEventListener("click", () => { showSessionSidebar(false); $("#toggle-sessions").focus(); });
 const historyStream = initHistoryStream({ onPage(identity, page) {
+  if (`${session()?.id}:${session()?.cwd}` !== identity) return;
   if (streamWarning && $("#notice").textContent === streamWarning) notice();
   streamWarning = "";
-  const current = histories.get(identity) ?? { messages: [], loaded: false };
-  histories.set(identity, { ...current, messages: mergeMessages(current.messages, page.messages), nextCursor: current.loaded ? current.nextCursor : page.nextCursor,
-    loaded: true, revision: (current.revision ?? 0) + 1 });
-  if (histories.size > 20) histories.delete(histories.keys().next().value);
-  if (`${session()?.id}:${session()?.cwd}` === identity) renderConversation();
+  void loadHistory(false, page);
 }, onError: message => { streamWarning = message; notice(message); } });
 const controls = initTerminal({ api, selected: localSession, onChange: renderDetail, onProgress: renderSessionStatus, onView: renderNativeInput, onActivity: () => {
   if (!document.hidden && !historyStream.live() && !activityTimer) activityTimer = setTimeout(() => { activityTimer = null; if (!document.hidden && !historyStream.live()) void loadHistory(); }, 250);
@@ -808,17 +835,22 @@ $("#query-form").addEventListener("submit", async event => {
   const input = $("#message"), text = input.value, recipient = recipientKey();
   const files = drafts.getFiles(recipient), message = attachmentMessage(text, files);
   const attachments = files.filter(file => file.preview).map(file => file.path);
-  const scope = new URLSearchParams({ session: localSession().id });
+  const id = localSession().id;
   sending = true; renderDetail();
   try {
-    await controls.sendText(message, attachments.length ? () => api(`works?${scope}`, {
-      id: crypto.randomUUID(), instruction: message, attachments,
-    }) : undefined);
-    drafts.setFiles(recipient, []);
+    await controls.sendText(message, attachments.length ? async () => {
+      const registration = await api(`sessions/${encodeURIComponent(id)}/sent-attachments`, {
+        id: crypto.randomUUID(), instruction: message, attachments,
+      });
+      return { attachmentId: registration.id, deliveryText: registration.deliveryText };
+    } : undefined);
+    const sent = new Set(files.map(file => file.path));
+    if (sent.size) drafts.setFiles(recipient, drafts.getFiles(recipient).filter(file => !sent.has(file.path)));
+    if (drafts.get(recipient) === text) drafts.set(recipient, "");
     if (recipient === recipientKey()) {
-      if (input.value === text) { input.value = ""; drafts.delete(recipient); }
+      if (input.value === text) input.value = drafts.get(recipient) ?? "";
       renderAttachmentList();
-    } else if (drafts.get(recipient) === text) drafts.delete(recipient);
+    }
   } catch (error) { notice(error.message); }
   finally { sending = false; renderDetail(); }
 });
