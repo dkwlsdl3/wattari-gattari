@@ -50,6 +50,10 @@ main{width:100%;flex:1;min-height:0;display:grid;grid-template-columns:290px min
 .project-heading>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.project-heading small{padding-left:8px}
 .status-heading{display:flex;justify-content:space-between;margin:0;padding:6px 8px;font-size:12px;font-weight:650}
 .status-heading small{color:var(--muted)}
+.attention-group{border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:8px}
+.attention-choice{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;text-align:left;margin:3px 0;padding:7px 9px}
+.attention-choice span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.attention-choice small{white-space:nowrap}
 .session-row{position:relative;display:flex;align-items:center;border:1px solid transparent;border-radius:7px;margin:3px 0;min-height:56px}
 .session-row.selected{background:var(--selected);border-color:var(--selected-line)}.session-choice{flex:1;min-width:0;text-align:left;background:transparent;border:0;padding:10px;cursor:grab;touch-action:pan-y}
 .session-name{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.session-state{display:block;margin-top:5px;font-size:11px;color:var(--muted)}

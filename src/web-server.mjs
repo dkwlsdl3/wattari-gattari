@@ -21,6 +21,7 @@ import { ExecutionStore } from "./execution-store.mjs";
 import { WorkflowStore } from "./workflow-store.mjs";
 import { installWebTerminal } from "./web-terminal.mjs";
 import { historyStreams } from "./history-stream.mjs";
+import { claudeConversationRecord, codexConversationItem } from "./session-history.mjs";
 import { WagaSettingsStore } from "./waga-settings.mjs";
 import { WebAppearanceStore } from "./web-appearance-store.mjs";
 
@@ -145,7 +146,7 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
   if (!bridge) throw new TypeError("A session bridge is required");
   const assets = new Map(await Promise.all([...ASSETS].map(async ([route, [file, type]]) =>
     [route, { type, data: await fs.readFile(file instanceof URL ? file : new URL(`./web/${file}`, import.meta.url)) }])));
-  const jobs = new Map(), previews = new Map();
+  const jobs = new Map(), previews = new Map(), attention = new Map();
   let viewOrder = new Map();
   const orderedSessions = sessions => {
     viewOrder = reconcileOverviewOrder(viewOrder, [...sessions].sort((a, b) => workspaceOf(a).localeCompare(workspaceOf(b))), orderStore.load());
@@ -153,9 +154,22 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
   };
   let snapshot = null, discovering = null, readingRequests = null, requestsSnapshot = null;
   let active = 0, closing = false, closed = null;
-  const collector = new NativeExecutionCollector({ bridge, store: executionStore });
+  const noteAttention = (session, rows) => {
+    const latestInput = rows.findLastIndex(row => row.role === "user");
+    const result = rows.slice(latestInput + 1).findLast(row => row.id && (row.role === "assistant" || row.role === "activity" && row.state === "error"));
+    if (result) attention.set(session.id, { messageId: result.id, kind: result.role === "assistant" ? "result" : "error" });
+    else attention.delete(session.id);
+  };
+  const webSessions = sessions => orderedSessions(sessions).map(session => ({ ...publicSession(session), attention: attention.get(session.id) }));
+  const collector = new NativeExecutionCollector({ bridge, store: executionStore, onRecords(session, records) {
+    const rows = session.provider === "claude"
+      ? records.flatMap(row => claudeConversationRecord(row, session, "") ?? [])
+      : records.map(row => codexConversationItem(row, undefined, true)).filter(Boolean);
+    noteAttention(session, rows);
+  } });
   const tracker = new WorkTracker({ bridge, store: workStore, executions: executionStore, assistant, now });
   const trackPage = (session, page) => {
+    noteAttention(session, page.messages);
     try { page.work = tracker.observe({ ...session, status: tracker.sessions.get(session.id)?.status ?? session.status }, page); }
     catch (error) { page.workTrackingError = error.message; }
   };
@@ -407,7 +421,7 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
         const usage = [["claude", formatClaudeUsage], ["codex", formatCodexUsage]].map(([provider, format]) => ({
           provider, label: format(providerUsage[provider]), observedAt: providerUsage[provider]?.observedAt ?? null,
         }));
-        json(response, 200, { sessions: orderedSessions(sessions).map(publicSession), warnings, cwd, usage }); return;
+        json(response, 200, { sessions: webSessions(sessions), warnings, cwd, usage }); return;
       }
       const attachmentMatch = /^\/api\/sessions\/([^/]+)\/attachments$/.exec(url.pathname);
       if (request.method === "POST" && attachmentMatch) {
@@ -447,7 +461,7 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
             moved = ids.some((id, index) => id !== previous[index]) ? new Map(order).set(workspace, ids) : null;
           } else moved = moveOverviewSession(order, workspace, selected.id, input.direction, peers.filter(id => visible.includes(id)));
           if (moved) orderStore.saveWorkspace(workspace, moved.get(workspace));
-          json(response, 200, { moved: Boolean(moved), sessions: orderedSessions(sessions).map(publicSession) }); return;
+          json(response, 200, { moved: Boolean(moved), sessions: webSessions(sessions) }); return;
         }
         if (action === "connection") { json(response, 200, await bridge.connection(selected.id, { cwd: filterCwd })); return; }
         if (action === "rename") {
@@ -591,6 +605,8 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
   const collect = async () => { try {
     if (closing) return;
     const { sessions } = await discover();
+    const activeIds = new Set(sessions.map(session => session.id));
+    for (const id of attention.keys()) if (!activeIds.has(id)) attention.delete(id);
     for (const session of sessions) if (!restored.has(session.id)) {
       restored.add(session.id);
       if (workStore.list(session.id).some(work => work.analysis?.state === 'running' || work.submitAttemptedAt && !work.analysis)) tracker.watch(session);

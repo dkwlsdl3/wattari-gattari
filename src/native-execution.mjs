@@ -75,8 +75,10 @@ export function nativeExecution(session, records, previous = [], agentId = "") {
 }
 
 export class NativeExecutionCollector {
-  #bridge; #store; #states = new Map(); #pending; #stop = new AbortController();
-  constructor({ bridge, store }) { this.#bridge = bridge; this.#store = store; }
+  #bridge; #store; #onRecords; #states = new Map(); #pending; #stop = new AbortController();
+  constructor({ bridge, store, onRecords = () => {} }) {
+    this.#bridge = bridge; this.#store = store; this.#onRecords = onRecords;
+  }
   close() { this.#stop.abort(); }
   sweep(sessions) {
     if (this.#pending) return this.#pending;
@@ -92,6 +94,7 @@ export class NativeExecutionCollector {
       try {
         const options = { signal: this.#stop.signal };
         const latest = await this.#bridge.execution(session, options);
+        this.#onRecords(session, latest.records);
         let row = this.#store.native(session), spans = nativeExecution(session, latest.records, row?.spans);
         const recordId = record => record.uuid || record.item?.id;
         const ids = latest.records.map(recordId).filter(Boolean);

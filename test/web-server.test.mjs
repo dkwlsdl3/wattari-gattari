@@ -618,6 +618,9 @@ test('ordinary active sessions collect automatically before opening their execut
  const f=await fixture(t,{discover:async()=>({sessions:[session,second],warnings:[]}),execution:async()=>({records,nextCursor:null})},{executionStore});
  for(let i=0;i<30&&!executionStore.native(second);i++)await tick();
  assert.ok(executionStore.native(session));assert.ok(executionStore.native(second));
+ const viewed = await (await f.get("/api/sessions")).json();
+ const result = records.find(row => row.item.type === "agentMessage").item;
+ assert.deepEqual(viewed.sessions.find(row => row.id === session.id).attention, { kind: "result", messageId: result.id });
  const scope=`?session=${encodeURIComponent(session.id)}`;
  const listing=await (await f.get('/api/executions'+scope)).json();assert.equal(listing.executions.length,1);assert.equal(listing.executions[0].source,'native');
  const native=await(await f.get('/api/executions/'+listing.executions[0].id+scope)).json();assert.ok(native.spans.some(s=>s.command==='printf native-fixture'));

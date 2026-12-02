@@ -9,6 +9,7 @@ import { initImageEditor } from "./image-editor.mjs";
 const $ = selector => document.querySelector(selector);
 const nativeStates = { "needs-input": "입력 대기", error: "오류", working: "작업 중", idle: "대기 중", done: "완료", unavailable: "연결 불가" };
 const sessionViewKey = "waga:session-view";
+const seenAttentionKey = "waga:seen-attention";
 let sessions = [], refreshing = false, ready = false;
 let createOperationId = "";
 let sending = false, activityTimer, streamWarning = "";
@@ -16,6 +17,8 @@ let directSessionId = "", composerRecipient = "", previewKey = "", previewIdenti
 let browserStorage; try { browserStorage = localStorage; } catch { browserStorage = { getItem() {}, setItem() {} }; }
 const histories = new Map(), drafts = new DraftStore(browserStorage);
 const operations = new Map();
+const seenAttention = new Map();
+let attentionTarget;
 let orderVersion = 0, dragging = false;
 let sortables = [];
 let filter = "all", moving = false, actionTarget = "", sidebarKey = "", sessionView = "project";
@@ -27,6 +30,7 @@ const editableImageTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
 try {
   directSessionId = browserStorage.getItem("waga:selected-session") || "";
   if (browserStorage.getItem(sessionViewKey) === "status") sessionView = "status";
+  for (const [id, messageId] of JSON.parse(browserStorage.getItem(seenAttentionKey) || "[]")) seenAttention.set(id, messageId);
 } catch {}
 function openControls() {
   const id = session()?.id;
@@ -43,6 +47,7 @@ function showSessionSidebar(open) {
 }
 async function selectSession(id) {
   if (directSessionId === id) return;
+  if (id !== attentionTarget?.sessionId) attentionTarget = null;
   scrollPositions.set(previewIdentity, $("#messages").scrollTop);
   directSessionId = id;
   try { browserStorage.setItem("waga:selected-session", id); } catch {}
@@ -71,6 +76,54 @@ async function placeSession(id, targetId, position) {
   finally { moving = false; renderSidebar(); }
 }
 const workspaceName = workspace => workspace.split("/").filter(Boolean).at(-1) || "/";
+function attentionItem(row) {
+  if (row.status === "needs-input") return { kind: "input", label: "승인·입력 대기" };
+  const event = row.attention;
+  if (event?.kind === "error" && seenAttention.get(row.id) !== event.messageId) return { ...event, label: "도구 실패" };
+  if (row.status === "error") return { kind: "error", label: "세션 오류" };
+  if (event?.kind === "result" && row.status !== "working" && seenAttention.get(row.id) !== event.messageId) return { ...event, label: "새 결과" };
+  return null;
+}
+function renderAttention(rows, nav) {
+  const entries = rows.map(row => ({ row, item: attentionItem(row) })).filter(entry => entry.item);
+  if (!entries.length) return;
+  const priority = { input: 0, error: 1, result: 2 };
+  entries.sort((a, b) => priority[a.item.kind] - priority[b.item.kind]);
+  const group = el("section", undefined, "session-group attention-group");
+  const heading = el("h2", "확인할 일", "status-heading");
+  group.append(heading);
+  for (const { row, item } of entries) {
+    const button = el("button", undefined, "attention-choice");
+    button.type = "button"; button.dataset.sessionId = row.id; button.dataset.action = "attention";
+    button.append(el("span", row.name), el("small", item.label, item.kind === "result" ? "state-done" : "state-error"));
+    button.onclick = async () => {
+      attentionTarget = { ...item, sessionId: row.id };
+      await selectSession(row.id);
+      focusAttention();
+    };
+    group.append(button);
+  }
+  nav.append(group);
+}
+function focusAttention() {
+  const item = attentionTarget;
+  if (!item || item.sessionId !== session()?.id) return;
+  const target = item.messageId ? $(`#transcript [data-message-id="${CSS.escape(item.messageId)}"]`)
+    : item.kind === "input" ? $("#session-question:not([hidden])") || $("#native-fallback:not([hidden])") : $("#session-status");
+  if (!target) return;
+  attentionTarget = null;
+  if (item.messageId) {
+    seenAttention.delete(item.sessionId);
+    seenAttention.set(item.sessionId, item.messageId);
+    if (seenAttention.size > 100) seenAttention.delete(seenAttention.keys().next().value);
+    try { browserStorage.setItem(seenAttentionKey, JSON.stringify([...seenAttention])); } catch {}
+    sidebarKey = "";
+    renderSidebar();
+  }
+  target.tabIndex = -1;
+  target.scrollIntoView({ block: "nearest" });
+  target.focus({ preventScroll: true });
+}
 function setSessionView(view) {
   if (view === sessionView || dragging) return;
   sessionView = view;
@@ -100,6 +153,7 @@ function renderSidebar() {
   const top = nav.scrollTop;
   for (const sortable of sortables) sortable.destroy(); sortables = [];
   nav.replaceChildren();
+  if (byStatus) renderAttention(rows, nav);
   for (const [groupKey, items] of groups) {
     if (!items.length) continue;
     const group = el("section", undefined, "session-group");
@@ -219,6 +273,7 @@ function renderNativeInput() {
     if (!needsInput && hadFocus) (session() ? $("#message") : $("#session-search")).focus({ preventScroll: true });
   }
   controls.syncInput();
+  focusAttention();
 }
 function attachmentMessage(text, files) {
   const parts = files.map(file => file.path);
@@ -380,6 +435,7 @@ function renderConversation() {
   for (const [index, node] of ordered.entries()) if (transcript.children[index] !== node) transcript.insertBefore(node, transcript.children[index] || null);
   messages.scrollTop = changed && scrollPositions.has(identity) ? scrollPositions.get(identity) : follow ? messages.scrollHeight : scrollTop;
   $("#latest-messages").hidden = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 100;
+  focusAttention();
 }
 async function loadHistory(older = false) {
   const selected = session(), identity = selected ? `${selected.id}:${selected.cwd}` : "";
@@ -477,6 +533,10 @@ $("#session-filters").addEventListener("click", event => {
   for (const button of $("#session-filters").children) button.setAttribute("aria-pressed", String(button.dataset.filter === filter)); renderSidebar();
 });
 $("#session-list").addEventListener("keydown", event => {
+  if (event.target.dataset.action === "attention" && ["ArrowUp", "ArrowDown"].includes(event.key)) {
+    const next = event.key === "ArrowDown" ? event.target.nextElementSibling : event.target.previousElementSibling;
+    if (next?.dataset.action === "attention") { event.preventDefault(); next.focus(); }
+  }
   if (sessionView === "project" && event.shiftKey && ["ArrowUp", "ArrowDown"].includes(event.key)) { const id = event.target.dataset.sessionId; if (id) { event.preventDefault(); void moveSession(id, event.key === "ArrowUp" ? "up" : "down"); } }
 });
 $("#toggle-sessions").addEventListener("click", () => showSessionSidebar(!document.body.classList.contains("sessions-open")));
