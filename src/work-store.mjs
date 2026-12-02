@@ -45,12 +45,13 @@ export class WorkStore {
     return files.filter(file => file.isFile() && file.name.endsWith(".json") && UUID.test(file.name.slice(0, -5)))
       .map(file => this.read(file.name.slice(0, -5))).filter(row => row.session.id === sessionId).sort((a, b) => a.createdAt - b.createdAt);
   }
-  create({ id, instruction, parentId, contextFrom }, session, baseline = []) {
+  create({ id, instruction, parentId, contextFrom, attachments = [] }, session, baseline = []) {
     this.#file(id);
     if (typeof instruction !== "string" || !instruction.trim() || instruction.length > 16000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(instruction)) throw fail(400, "지시는 제어문자 없이 1~16,000자로 입력해 주세요.");
     try {
       const previous = this.read(id);
-      if (previous.session.id !== session.id || previous.instruction !== instruction || previous.parentId !== parentId || previous.contextFrom !== contextFrom) throw fail(409, "이미 다른 지시에 사용한 작업 ID입니다.");
+      if (previous.session.id !== session.id || previous.instruction !== instruction || previous.parentId !== parentId
+        || previous.contextFrom !== contextFrom || JSON.stringify(previous.attachments ?? []) !== JSON.stringify(attachments)) throw fail(409, "이미 다른 지시에 사용한 작업 ID입니다.");
       return previous;
     } catch (error) { if (error.status !== 404) throw error; }
     if (this.list(session.id).length >= 500) throw fail(409, "세션별 작업 기록 한도입니다.");
@@ -58,7 +59,8 @@ export class WorkStore {
     if (parent && parent.session.id !== session.id) throw fail(409, "같은 세션의 작업에만 변경 지시를 연결할 수 있습니다.");
     const inherited = contextFrom ? this.read(contextFrom) : parent;
     return this.#write({ ...(inherited?.context ? { deliveryText: `${instruction}\n\n[Waga 선택한 인계 자료 — 원래 지시와 구분]\n${handoffText(inherited)}` } : {}), ...(contextFrom ? { contextFrom } : {}), ...(inherited?.context ? { context: structuredClone(inherited.context), contextSource: { workId: inherited.id, revision: inherited.context.revision, capturedAt: Date.now() } } : {}), version: 1, id, rootId: parent?.rootId ?? parent?.id ?? id, instruction, ...(parentId ? { parentId } : {}), session: { id: session.id, provider: session.provider, name: session.name, cwd: session.cwd, workspace: path.resolve(session.projectCwd || session.cwd) },
-      createdAt: Date.now(), delivery: "unconfirmed", references: [], baseline: baseline.filter(row => row.role === "user").map(row => row.id).slice(-500) });
+      createdAt: Date.now(), delivery: "unconfirmed", references: [], ...(attachments.length ? { attachments } : {}),
+      baseline: baseline.filter(row => row.role === "user").map(row => row.id).slice(-500) });
   }
   submitted(id, sessionId) {
     const row = this.read(id);

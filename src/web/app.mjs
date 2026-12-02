@@ -384,10 +384,19 @@ function closeReview() {
   $("#open-review").setAttribute("aria-expanded", "false");
 }
 function quoteArtifact(artifact, content) {
-  const draft = $("#message"), selection = document.getSelection();
+  const draft = $("#message");
+  if (artifact.kind === "image") {
+    const key = recipientKey(), files = drafts.getFiles(key);
+    if (sending || uploading === key || files.some(file => file.path === artifact.path)) return;
+    drafts.setFiles(key, [...files, { name: artifact.title, path: artifact.path, preview: artifact.preview }]);
+    renderAttachmentList();
+    renderAttachment();
+    draft.focus({ preventScroll: true });
+    return;
+  }
+  const selection = document.getSelection();
   const excerpt = content && selection && content.contains(selection.anchorNode) && content.contains(selection.focusNode) ? selection.toString() : "";
-  const reference = artifact.kind === "image" ? artifact.path
-    : `[원문 ${artifact.messageId}] ${artifact.title}\n${excerpt || content.textContent}`;
+  const reference = `[원문 ${artifact.messageId}] ${artifact.title}\n${excerpt || content.textContent}`;
   const text = [draft.value, reference].filter(Boolean).join("\n\n");
   if (text.length > draft.maxLength) { notice("초안에 넣을 범위를 줄여 주세요."); return; }
   draft.value = text;
@@ -797,10 +806,14 @@ $("#query-form").addEventListener("submit", async event => {
   event.preventDefault();
   if ($("#send").disabled) return;
   const input = $("#message"), text = input.value, recipient = recipientKey();
-  const message = attachmentMessage(text, drafts.getFiles(recipient));
+  const files = drafts.getFiles(recipient), message = attachmentMessage(text, files);
+  const attachments = files.filter(file => file.preview).map(file => file.path);
+  const scope = new URLSearchParams({ session: localSession().id });
   sending = true; renderDetail();
   try {
-    await controls.sendText(message);
+    await controls.sendText(message, attachments.length ? () => api(`works?${scope}`, {
+      id: crypto.randomUUID(), instruction: message, attachments,
+    }) : undefined);
     drafts.setFiles(recipient, []);
     if (recipient === recipientKey()) {
       if (input.value === text) { input.value = ""; drafts.delete(recipient); }

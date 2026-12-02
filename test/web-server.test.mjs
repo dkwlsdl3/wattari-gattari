@@ -10,6 +10,7 @@ import { SessionBridge } from "../src/session-bridge.mjs";
 import { RequestStore } from "../src/request-store.mjs";
 import { runCli } from "../src/cli.mjs";
 import { WebAppearanceStore } from "../src/web-appearance-store.mjs";
+import { WorkStore } from "../src/work-store.mjs";
 import { codexConversationItem } from "../src/session-history.mjs";
 
 const id = "codex:11111111-1111-4111-8111-111111111111";
@@ -59,8 +60,9 @@ test("attachments save exact bytes to unique private paths and only uploaded ras
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "waga-web-attachment-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const attachmentsDirectory = path.join(root, "attachments");
+  const workStore = new WorkStore(path.join(root, "works"));
   let messages = [];
-  const f = await fixture(t, { history: async () => ({ messages, nextCursor: null }) }, { attachmentsDirectory });
+  const f = await fixture(t, { history: async () => ({ messages, nextCursor: null }) }, { attachmentsDirectory, workStore });
   const bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 255]);
   const upload = (name, { target = id, cookie = f.cookie, origin = f.web.origin, body = bytes,
     type = "application/octet-stream" } = {}) => fetch(
@@ -115,9 +117,21 @@ test("attachments save exact bytes to unique private paths and only uploaded ras
   const linkedFile = path.join(linked, "linked.png");
   await fs.symlink(saved[0].path, linkedFile);
   assert.equal((await f.get(previewURL(linkedFile))).status, 404);
-  messages = [{ id: "uploaded-screenshot", role: "user", text: `캡처\n${saved[0].path}\n${linkedFile}\n${path.join(root, "outside.png")}` }];
+  const instruction = `캡처\n${saved[0].path}\n${saved[1].path}`;
+  messages = [{ id: "text-only", role: "user", text: instruction }];
   const review = `/api/sessions/${encodeURIComponent(id)}/review`;
   assert.equal((await f.request(review)).status, 401);
+  assert.deepEqual((await (await f.get(review)).json()).artifacts, []);
+  const workRoute = `/api/works?session=${encodeURIComponent(id)}`;
+  const workId = crypto.randomUUID();
+  assert.equal((await f.post(workRoute, { id: workId, instruction, attachments: [linkedFile] })).status, 400);
+  const created = await f.post(workRoute, { id: workId, instruction, attachments: [saved[0].path] });
+  assert.equal(created.status, 201);
+  assert.deepEqual((await created.json()).attachments, [saved[0].path]);
+  workStore.submitted(workId, id);
+  workStore.delivered(workId);
+  messages.push({ id: "uploaded-screenshot", role: "user", text: instruction },
+    { id: "reply-with-path", role: "assistant", text: saved[1].path });
   const evidence = await (await f.get(review)).json();
   assert.deepEqual(evidence.artifacts, [{ kind: "image", messageId: "uploaded-screenshot", title: path.basename(saved[0].path), path: saved[0].path, preview: previewURL(saved[0].path) }]);
 });

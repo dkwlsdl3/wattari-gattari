@@ -94,18 +94,24 @@ async function attachmentImageFile(directory, id) {
   }
 }
 
-async function reviewArtifacts(directory, rows, spans, session) {
+async function resolveAttachmentImage(directory, filename) {
+  if (typeof filename !== "string" || !path.isAbsolute(filename)) return null;
+  const { dir } = path.parse(path.relative(directory, filename));
+  if (!uploadId.test(dir)) return null;
+  const file = await attachmentImageFile(directory, dir);
+  return file === filename ? { title: path.basename(file), path: file, preview: imagePreview(dir) } : null;
+}
+
+async function reviewArtifacts(directory, rows, spans, session, works) {
   const byId = new Map(spans.map(span => [span.id, span]));
+  const attachments = new Map(works.filter(work => work.session.cwd === session.cwd && work.messageId && work.attachments?.length)
+    .map(work => [work.messageId, work.attachments]));
   const artifacts = [];
   for (const row of rows.toReversed()) {
-    if (row.role === "user" || row.role === "assistant") {
-      for (const line of row.text.split("\n")) {
-        // The composer appends each uploaded absolute path on a separate line.
-        if (!path.isAbsolute(line)) continue;
-        const { dir, base } = path.parse(path.relative(directory, line));
-        if (!uploadId.test(dir) || !attachmentImageType(base)) continue;
-        const file = await attachmentImageFile(directory, dir);
-        if (file && path.basename(file) === base) artifacts.push({ kind: "image", messageId: row.id, title: base, path: file, preview: imagePreview(dir) });
+    if (row.role === "user") {
+      for (const filename of attachments.get(row.id) ?? []) {
+        const image = await resolveAttachmentImage(directory, filename);
+        if (image) artifacts.push({ kind: "image", messageId: row.id, ...image });
         if (artifacts.length >= 20) return artifacts;
       }
     }
@@ -343,13 +349,20 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
       if (url.pathname === "/api/works") {
         if (!scopeSession) throw fail(400, "작업의 담당 세션이 필요합니다.");
         if (request.method === "POST") {
-          const input = await body(request);
+          const input = await body(request, 128 * 1024);
           if (input.nativeMessageId) {
             if (typeof input.nativeMessageId !== 'string' || input.nativeMessageId.length > 500) throw fail(400, '원문 메시지 ID를 확인해 주세요.');
             const bundle = await workSources(bridge, scopeSession, input.nativeMessageId, executionStore.native(scopeSession), '');
             if (!bundle.message) throw fail(404, '원문 지시를 현재 기록에서 찾을 수 없습니다.');
             workStore.reconcile(scopeSession.id, [bundle.message]);
             json(response, 200, workStore.observe(bundle.message, scopeSession)); return;
+          }
+          if (input.attachments !== undefined) {
+            if (!Array.isArray(input.attachments)) throw fail(400, "첨부 이미지 목록이 필요합니다.");
+            input.attachments = [...new Set(input.attachments)];
+            for (const filename of input.attachments) {
+              if (!await resolveAttachmentImage(path.resolve(attachmentsDirectory), filename)) throw fail(400, "저장된 첨부 이미지를 찾을 수 없습니다.");
+            }
           }
           const history = await bridge.history(scopeSession, { activities: false });
           json(response, 201, workStore.create(input, scopeSession, history.messages)); return;
@@ -592,7 +605,8 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
           try { spans = nativeExecution(session, (await bridge.execution(session)).records, spans); }
           catch { warning = "변경 기록을 갱신하지 못했습니다. 수집된 내용만 표시합니다."; }
         }
-        json(response, 200, { artifacts: await reviewArtifacts(path.resolve(attachmentsDirectory), page.messages, spans, session), warning });
+        const works = workStore.reconcile(session.id, page.messages);
+        json(response, 200, { artifacts: await reviewArtifacts(path.resolve(attachmentsDirectory), page.messages, spans, session, works), warning });
         return;
       }
       if (request.method === "GET" && url.pathname === "/api/requests") {
