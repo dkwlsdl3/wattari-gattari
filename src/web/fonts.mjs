@@ -50,7 +50,9 @@ export function initFontSettings(storage, onFont) {
       letterSpacing: Number(codeSpacing),
     });
   }
-  panel.addEventListener("input", apply);
+  // Clearing an optional size selects the default once the edit is committed.
+  panel.addEventListener("input", event => { if (event.target.value !== "") apply(); });
+  panel.addEventListener("change", event => { if (event.target.value === "") apply(); });
   document.getElementById("font-reset").addEventListener("click", () => { fill(defaults); apply(); });
   return {
     restore() { fill(saved); apply(); },
