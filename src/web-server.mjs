@@ -22,6 +22,7 @@ import { WorkflowStore } from "./workflow-store.mjs";
 import { installWebTerminal } from "./web-terminal.mjs";
 import { historyStreams } from "./history-stream.mjs";
 import { WagaSettingsStore } from "./waga-settings.mjs";
+import { WebAppearanceStore } from "./web-appearance-store.mjs";
 
 const ASSETS = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
@@ -138,7 +139,7 @@ function publicSession(session) {
 }
 
 // Native providers own sessions and decisions; the web attaches their frontend.
-export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, port = 4317,
+export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, port = 4317, appearanceStore = new WebAppearanceStore(),
   token = crypto.randomBytes(32).toString("hex"), now = Date.now, settingsStore = new WagaSettingsStore(), workflowStore = new WorkflowStore(), executionStore = new ExecutionStore(), runStore = new RunStore(), workStore = new WorkStore(), orderStore = new DockOrderStore(), launch = launchWorkflow, running = workflowRunning, assistant = new WorkAssistant({ store: workStore }), terminalFactory,
   attachmentsDirectory = path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state"), "wattari-gattari", "attachments") } = {}) {
   if (!bridge) throw new TypeError("A session bridge is required");
@@ -215,6 +216,13 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
       const cookie = request.headers.cookie?.split(/;\s*/).find(value => value.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
       if (!nativeRun && !sameSecret(cookie, token)) throw fail(401, "실행 시 표시된 접속 링크를 열어 주세요.");
       if (closing) throw fail(503, "웹 서버가 종료 중입니다.");
+      if (url.pathname === "/api/appearance") {
+        if (request.method === "GET") { json(response, 200, { appearance: appearanceStore.load() }); return; }
+        if (request.method === "POST") {
+          const input = await body(request, 8192);
+          json(response, 200, { appearance: appearanceStore.save(input, { importLegacy: input.importLegacy === true }) }); return;
+        }
+      }
       const scopeId = url.searchParams.get("session");
       const scopeSession = scopeId ? (await discover()).sessions.find(row => row.id === scopeId) : null;
       if (scopeId && !scopeSession) throw fail(404, "세션을 찾을 수 없습니다.");

@@ -1,13 +1,24 @@
 import { initThemeSettings } from "./theme.mjs";
 import { initFontSettings } from "./fonts.mjs";
 
-export function initSettings(storage, { onColors, onFont }) {
+export function initSettings(storage, { api, onColors, onFont }) {
   const dialog = document.getElementById("settings-dialog");
   const form = document.getElementById("settings-form");
+  const open = document.getElementById("open-settings");
+  const status = document.getElementById("settings-status");
   const tablist = form.querySelector('[role="tablist"]');
   const tabs = [...tablist.querySelectorAll('[role="tab"]')];
-  const sections = [initThemeSettings(storage, onColors), initFontSettings(storage, onFont)];
-  let active = tabs[0];
+  const theme = initThemeSettings(onColors), fonts = initFontSettings(onFont);
+  let active = tabs[0], saving = false;
+  const read = () => ({ theme: theme.read(), fonts: fonts.read() });
+  const apply = value => { theme.load(value?.theme); fonts.load(value?.fonts); };
+  const restore = () => { theme.restore(); fonts.restore(); };
+  function legacy(key) {
+    try {
+      const value = JSON.parse(storage.getItem(key));
+      return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+    } catch { return null; }
+  }
   function activate(tab) {
     active = tab;
     for (const item of tabs) {
@@ -29,8 +40,9 @@ export function initSettings(storage, { onColors, onFont }) {
     activate(next);
     next.focus();
   });
-  form.addEventListener("submit", event => {
+  form.addEventListener("submit", async event => {
     event.preventDefault();
+    if (saving) return;
     const invalid = form.querySelector("input:invalid, select:invalid");
     if (invalid) {
       const panel = invalid.closest('[role="tabpanel"]');
@@ -38,15 +50,43 @@ export function initSettings(storage, { onColors, onFont }) {
       invalid.reportValidity();
       return;
     }
-    for (const section of sections) section.save();
-    dialog.close();
+    saving = form.inert = true;
+    status.textContent = "저장 중…";
+    try {
+      const { appearance } = await api("appearance", read());
+      apply(appearance);
+      status.textContent = "";
+      dialog.close();
+    } catch (error) {
+      status.textContent = `화면 설정 저장 실패. ${error.message}`;
+    } finally {
+      saving = form.inert = false;
+      if (dialog.open) event.submitter?.focus();
+    }
   });
-  const restore = () => { for (const section of sections) section.restore(); };
-  document.getElementById("open-settings").addEventListener("click", () => {
+  open.addEventListener("click", () => {
     dialog.showModal();
     active.focus();
   });
   document.getElementById("settings-cancel").addEventListener("click", () => dialog.close());
+  dialog.addEventListener("cancel", event => { if (saving) event.preventDefault(); });
   dialog.addEventListener("close", restore);
   restore();
+  return async function load() {
+    try {
+      const { appearance } = await api("appearance");
+      if (appearance) apply(appearance);
+      else {
+        const previous = { theme: legacy("waga:web-theme.v1"), fonts: legacy("waga:web-fonts.v1") };
+        if (previous.theme || previous.fonts) {
+          apply(previous);
+          const imported = await api("appearance", { ...read(), importLegacy: true });
+          apply(imported.appearance);
+        }
+      }
+      status.textContent = "";
+    } catch (error) {
+      status.textContent = `화면 설정 불러오기 실패. ${error.message}`;
+    } finally { open.disabled = false; }
+  };
 }

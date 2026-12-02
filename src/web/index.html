@@ -14,7 +14,7 @@
     <button id="toggle-sessions" aria-expanded="false">세션 목록</button>
     <div id="provider-usage" aria-label="제공자 사용량"></div>
     <span id="connection" role="status">연결 중</span>
-    <button id="open-settings" type="button" aria-haspopup="dialog">설정</button>
+    <button id="open-settings" type="button" aria-haspopup="dialog" disabled>설정</button>
     <button id="refresh" aria-label="새로고침">↻</button>
   </header>
   <p id="notice" role="status" hidden></p>
@@ -145,6 +145,7 @@
         <button id="settings-cancel" type="button">취소</button>
         <button class="primary">저장</button>
       </div>
+      <p id="settings-status" role="status"></p>
     </form>
   </dialog>
   <dialog id="connect-dialog"><h2>터미널에서 이어가기</h2><p class="muted">아래 명령을 터미널에서 실행하면 이 세션에 연결됩니다.</p><textarea id="connect-command" rows="5" readonly aria-label="터미널 연결 명령"></textarea><div class="actions"><button data-close="connect-dialog">닫기</button><button id="copy-command">명령 복사</button></div></dialog>

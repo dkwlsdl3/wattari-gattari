@@ -1,4 +1,3 @@
-const storageKey = "waga:web-fonts.v1";
 const bodyFonts = {
   system: ["시스템 기본", 'system-ui, -apple-system, "Noto Sans KR", sans-serif'],
   noto: ["Noto Sans KR", '"Noto Sans KR", "Noto Sans CJK KR", sans-serif'],
@@ -15,7 +14,7 @@ const codeFonts = {
   menlo: ["Menlo", 'Menlo, "DejaVu Sans Mono", monospace'],
 };
 
-export function initFontSettings(storage, onFont) {
+export function initFontSettings(onFont) {
   const panel = document.getElementById("font-panel");
   for (const [name, fonts] of [["bodyFamily", bodyFonts], ["codeFamily", codeFonts]]) {
     const select = panel.querySelector(`[name="${name}"]`);
@@ -31,8 +30,7 @@ export function initFontSettings(storage, onFont) {
       if (!field.validity.valid) field.value = defaults[field.name];
     }
   }
-  try { fill(JSON.parse(storage.getItem(storageKey))); } catch { /* Use the form defaults. */ }
-  let saved = values();
+  let saved = defaults;
 
   function apply() {
     if (fields.some(field => !field.validity.valid)) return;
@@ -56,9 +54,7 @@ export function initFontSettings(storage, onFont) {
   document.getElementById("font-reset").addEventListener("click", () => { fill(defaults); apply(); });
   return {
     restore() { fill(saved); apply(); },
-    save() {
-      saved = values();
-      try { storage.setItem(storageKey, JSON.stringify(saved)); } catch { /* Keep the settings for this page. */ }
-    },
+    read: values,
+    load(value) { fill(value); saved = values(); apply(); },
   };
 }

@@ -642,7 +642,15 @@ $("#create-form").addEventListener("submit", async event => {
 });
 $("#refresh").addEventListener("click", () => { void refresh(); });
 async function start() {
-  try { const token = location.hash.slice(1); history.replaceState(null, "", location.pathname); if (token) await api("auth", { token }); ready = true; await refresh(); if (session()) openControls(); }
+  try {
+    const token = location.hash.slice(1);
+    history.replaceState(null, "", location.pathname);
+    if (token) await api("auth", { token });
+    void loadSettings();
+    ready = true;
+    await refresh();
+    if (session()) openControls();
+  }
   catch (error) { notice(error.message); $("#connection").textContent = "접속 링크 필요"; }
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) void refresh(); });
@@ -653,7 +661,8 @@ document.addEventListener("visibilitychange", () => {
   else if (session()) openControls();
 });
 window.addEventListener("pagehide", () => { historyStream.close(); controls.disconnect(); });
-initSettings(browserStorage, {
+const loadSettings = initSettings(browserStorage, {
+  api,
   onColors: colors => controls.setTheme({ background: colors.bg, foreground: colors.text }),
   onFont: font => { controls.setFont(font); resizeComposer(); },
 });

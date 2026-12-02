@@ -1,4 +1,3 @@
-const storageKey = "waga:web-theme.v1";
 const defaultTheme = "tokyo-night";
 const fields = [
   ["bg", "배경색"], ["panel", "패널 색"], ["text", "글자색"], ["muted", "보조 글자색"],
@@ -71,27 +70,21 @@ const themes = {
   },
 };
 
-function loadSettings(storage) {
-  const fallback = { preset: defaultTheme, custom: null };
-  try {
-    const value = JSON.parse(storage.getItem(storageKey));
-    const colors = value?.custom?.colors;
-    const custom = Object.hasOwn(themes, value?.custom?.base)
-      && fields.every(([key]) => typeof colors?.[key] === "string" && hexColor.test(colors[key]))
-      ? value.custom : null;
-    const preset = value?.preset;
-    return { preset: (Object.hasOwn(themes, preset) || preset === "custom" && custom) ? preset : defaultTheme, custom };
-  } catch {
-    return fallback;
-  }
+function normalize(value) {
+  const colors = value?.custom?.colors;
+  const custom = Object.hasOwn(themes, value?.custom?.base)
+    && fields.every(([key]) => typeof colors?.[key] === "string" && hexColor.test(colors[key]))
+    ? value.custom : null;
+  const preset = value?.preset;
+  return { preset: (Object.hasOwn(themes, preset) || preset === "custom" && custom) ? preset : defaultTheme, custom };
 }
 
-export function initThemeSettings(storage, onColors) {
+export function initThemeSettings(onColors) {
   const select = document.getElementById("theme-preset");
   const source = document.getElementById("theme-source");
   const reset = document.getElementById("theme-reset");
   const root = document.documentElement;
-  let saved = loadSettings(storage), draft = saved;
+  let saved = normalize(), draft = saved;
 
   const base = settings => settings.preset === "custom" ? settings.custom.base : settings.preset;
   const palette = settings => settings.preset === "custom" ? settings.custom.colors : themes[settings.preset].colors;
@@ -168,15 +161,10 @@ export function initThemeSettings(storage, onColors) {
     updateForm();
     apply(draft);
   });
-  return {
-    restore() {
-      draft = saved;
-      updateForm();
-      apply(saved);
-    },
-    save() {
-      saved = draft;
-      try { storage.setItem(storageKey, JSON.stringify(saved)); } catch { /* Keep the theme active on this page. */ }
-    },
-  };
+  function restore() {
+    draft = saved;
+    updateForm();
+    apply(saved);
+  }
+  return { restore, read: () => draft, load(value) { saved = normalize(value); restore(); } };
 }

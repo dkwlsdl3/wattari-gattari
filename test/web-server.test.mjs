@@ -9,6 +9,7 @@ import { startWebServer, serveWeb } from "../src/web-server.mjs";
 import { SessionBridge } from "../src/session-bridge.mjs";
 import { RequestStore } from "../src/request-store.mjs";
 import { runCli } from "../src/cli.mjs";
+import { WebAppearanceStore } from "../src/web-appearance-store.mjs";
 
 const id = "codex:11111111-1111-4111-8111-111111111111";
 const session = { id, provider: "codex", nativeId: id.slice(6), sessionId: id.slice(6),
@@ -141,6 +142,29 @@ test("web requires local authentication and same-origin JSON for mutations", asy
   assert.match(cookieAuth.headers.get("set-cookie"), /HttpOnly; SameSite=Strict/);
   assert.equal((await f.get("/missing")).status, 404);
   assert.equal((await f.post("/api/missing", {})).status, 404);
+});
+
+test("web appearance follows the Waga configuration across origins and imports browser settings once", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "waga-web-appearance-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const file = path.join(root, "web-appearance.json");
+  const first = await fixture(t, {}, { appearanceStore: new WebAppearanceStore(file) });
+  const second = await fixture(t, {}, { appearanceStore: new WebAppearanceStore(file) });
+  assert.notEqual(first.web.origin, second.web.origin);
+  const route = "/api/appearance";
+  const imported = { theme: { preset: "nord", custom: null },
+    fonts: { bodyFamily: "noto", bodySize: "20", bodySpacing: "0.5", codeFamily: "d2", codeSize: "", codeSpacing: "0" } };
+  const modified = { ...imported, fonts: { ...imported.fonts, bodySize: "22" } };
+  assert.equal((await first.request(route)).status, 401);
+  assert.equal((await first.post(route, imported, { Origin: "https://elsewhere.example" })).status, 403);
+  assert.deepEqual(await (await first.get(route)).json(), { appearance: null });
+  assert.deepEqual(await (await first.post(route, { ...imported, importLegacy: true })).json(), { appearance: imported });
+  assert.deepEqual(await (await second.get(route)).json(), { appearance: imported });
+  assert.deepEqual(await (await second.post(route, { ...modified, importLegacy: true })).json(), { appearance: imported });
+  assert.deepEqual(await (await second.post(route, modified)).json(), { appearance: modified });
+  assert.equal((await first.post(route, { theme: imported.theme, fonts: {} })).status, 400);
+  assert.deepEqual(await (await first.get(route)).json(), { appearance: modified });
+  assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
 });
 
 test("session discovery is coalesced and preview uses server identities without exposing sockets", async t => {
