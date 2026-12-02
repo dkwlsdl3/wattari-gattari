@@ -10,7 +10,7 @@ import { applyCodexExecutionSettings } from "../provider-execution.mjs";
 import { EventLog } from "../event-log.mjs";
 import { WAGA_SESSION_INSTRUCTIONS } from "../managed-session-instructions.mjs";
 import { messageText, previewText } from "../session-preview.mjs";
-import { codexConversationItem } from "../session-history.mjs";
+import { codexConversationItem, isCodexAnswerPhase } from "../session-history.mjs";
 import { watchHistoryFile } from "../history-stream.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -55,7 +55,9 @@ function publicStatus(status) {
 }
 
 function answerIn(items, turnId) {
-  return items.find((entry) => entry.turnId === turnId && entry.item?.type === "agentMessage" && entry.item.text)?.item.text ?? null;
+  return items.find(({ turnId: itemTurnId, item }) => itemTurnId === turnId
+    && item?.type === "agentMessage" && isCodexAnswerPhase(item.phase)
+    && typeof item.text === "string" && item.text.trim())?.item.text ?? null;
 }
 
 // Cursor shapes follow the installed App Server's generated v2 schema.

@@ -141,8 +141,11 @@ test("Codex completion finds the matching turn and answer beyond the first page"
       ? { data: [{ id: "wanted", status: "completed" }], nextCursor: null }
       : { data: [{ id: "unrelated", status: "failed" }], nextCursor: "turn-page-2" };
     if (method === "thread/items/list") return params.cursor
-      ? { data: [{ turnId: "wanted", item: { type: "agentMessage", text: "FINAL" } }], nextCursor: null }
-      : { data: [{ turnId: "other", item: { type: "agentMessage", text: "WRONG" } }], nextCursor: "item-page-2" };
+      ? { data: [{ turnId: "wanted", item: { type: "agentMessage", text: "FINAL", phase: "final_answer" } }], nextCursor: null }
+      : { data: [
+        { turnId: "wanted", item: { type: "agentMessage", text: "PARTIAL", phase: "partial_answer" } },
+        { turnId: "other", item: { type: "agentMessage", text: "WRONG" } },
+      ], nextCursor: "item-page-2" };
     throw new Error(method);
   });
   const result = await provider.ask({ id: "codex:t", nativeId: "t" }, "review", { requestId: "r", untilIdle: true, timeoutMs: 100 });
@@ -684,6 +687,23 @@ test("Codex ask can wait for the matching turn to complete and return its final 
   assert.equal(result.reply, "FINAL");
   assert.equal(turnReads, 2);
   assert.equal(itemReads, 1);
+});
+
+test("Codex does not publish an explicit commentary item as a completed reply", async () => {
+  const fixture = JSON.parse(fs.readFileSync(new URL("./fixtures/native-executions/codex.json", import.meta.url)));
+  const commentary = fixture.records.find(({ item }) => item.type === "agentMessage" && item.phase === "commentary");
+  const { turnId } = commentary;
+  const { provider } = harness((method) => {
+    if (method === "thread/read") return { thread: { status: { type: "idle" } } };
+    if (method === "turn/start") return { turn: { id: turnId } };
+    if (method === "thread/turns/list") return { data: [{ id: turnId, status: "completed" }] };
+    if (method === "thread/items/list") return { data: [commentary] };
+    throw new Error(method);
+  });
+  const session = { id: "codex:proof", nativeId: "proof" };
+  await assert.rejects(provider.ask(session, "proof", { requestId: "proof" }), { code: "REPLY_MISSING" });
+  assert.deepEqual(await provider.result({ session, turnId }), { state: "reply-missing" });
+  assert.equal((await provider.history(session)).messages[0].phase, "commentary");
 });
 
 test("Codex completion waiting reports a terminal turn failure instead of returning progress", async () => {

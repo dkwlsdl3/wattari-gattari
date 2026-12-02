@@ -44,6 +44,10 @@ export function claudeConversationRecord(row, session, offset) {
   return [...(message ? [message] : []), ...activities];
 }
 
+export function isCodexAnswerPhase(phase) {
+  return phase == null || phase === "final_answer";
+}
+
 export function codexConversationItem(entry, fallbackId, activities = false) {
   const item = entry.item;
   if (!item) return null;
@@ -51,7 +55,9 @@ export function codexConversationItem(entry, fallbackId, activities = false) {
     ...(Number.isFinite(entry.startedAtMs) ? { timestamp: entry.startedAtMs } : {}) };
   if (["userMessage", "agentMessage"].includes(item.type)) {
     const text = historyText(item.type === "userMessage" ? item.content : item.text);
-    return text ? { ...common, role: item.type === "userMessage" ? "user" : "assistant", text } : null;
+    if (!text) return null;
+    return { ...common, role: item.type === "userMessage" ? "user" : "assistant", text,
+      ...(item.type === "agentMessage" && typeof item.phase === "string" ? { phase: item.phase } : {}) };
   }
   if (!activities) return null;
   if (item.type === "hookPrompt") {
