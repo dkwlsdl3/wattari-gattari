@@ -54,6 +54,20 @@ function publicStatus(status) {
   return status?.type === "idle" ? "idle" : "unavailable";
 }
 
+function matchesSandboxPolicy(actual, expected) {
+  if (actual?.type !== expected.type) return false;
+  if (expected.type === "dangerFullAccess") return true;
+  // The native SandboxPolicy schema allows default fields to be omitted.
+  const { networkAccess = false } = actual;
+  if (networkAccess !== expected.networkAccess) return false;
+  if (expected.type === "readOnly") return true;
+  const { writableRoots = [], excludeTmpdirEnvVar = false, excludeSlashTmp = false } = actual;
+  return Array.isArray(writableRoots)
+    && isDeepStrictEqual(new Set(writableRoots), new Set(expected.writableRoots))
+    && excludeTmpdirEnvVar === expected.excludeTmpdirEnvVar
+    && excludeSlashTmp === expected.excludeSlashTmp;
+}
+
 function answerIn(items, turnId) {
   return items.find(({ turnId: itemTurnId, item }) => itemTurnId === turnId
     && item?.type === "agentMessage" && isCodexAnswerPhase(item.phase)
@@ -368,8 +382,7 @@ export class CodexProvider {
       await client.request("thread/settings/update", { threadId, approvalPolicy, sandboxPolicy });
       const resumed = await client.request("thread/resume", { threadId, excludeTurns: true });
       if (resumed?.thread?.id !== threadId || !isDeepStrictEqual(resumed.approvalPolicy, approvalPolicy)
-          || resumed.sandbox?.type !== sandboxPolicy.type
-          || ("networkAccess" in sandboxPolicy && resumed.sandbox?.networkAccess !== sandboxPolicy.networkAccess)) {
+          || !matchesSandboxPolicy(resumed.sandbox, sandboxPolicy)) {
         throw Object.assign(new Error("Codex thread permissions did not match the selected execution mode"), { code: "CODEX_PERMISSION_MISMATCH" });
       }
       return { socketPath: daemon.socketPath };

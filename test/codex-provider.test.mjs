@@ -594,6 +594,32 @@ test("existing Codex thread restores daemon defaults and rejects a silent permis
   }]);
 });
 
+test("Codex reconnect verifies effective writable roots and temporary-directory exclusions", async () => {
+  const workspace = { type: "workspaceWrite", writableRoots: ["/work/first", "/work/second"],
+    networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true };
+  const reconnect = ({ resumed, configured = workspace }) => harness((method, params) => {
+    if (method === "config/read") return { config: { sandbox_mode: "workspace-write", sandbox_workspace_write: {
+      writable_roots: configured.writableRoots, network_access: configured.networkAccess,
+      exclude_tmpdir_env_var: configured.excludeTmpdirEnvVar, exclude_slash_tmp: configured.excludeSlashTmp,
+    } } };
+    if (method === "thread/settings/update") return {};
+    if (method === "thread/resume") return { thread: { id: params.threadId }, approvalPolicy: "on-request", sandbox: resumed };
+    throw new Error(method);
+  }).provider.prepareNativeSession({ nativeId: "existing" }, "default");
+
+  assert.deepEqual(await reconnect({ resumed: { ...workspace, writableRoots: workspace.writableRoots.toReversed() } }),
+    { socketPath: "/tmp/codex.sock" });
+  assert.deepEqual(await reconnect({ configured: {}, resumed: { type: "workspaceWrite" } }),
+    { socketPath: "/tmp/codex.sock" });
+  for (const different of [
+    { writableRoots: ["/work/first"] },
+    { writableRoots: [...workspace.writableRoots, "/outside"] },
+    { excludeTmpdirEnvVar: false }, { excludeSlashTmp: false }, { networkAccess: true },
+  ]) {
+    await assert.rejects(reconnect({ resumed: { ...workspace, ...different } }), { code: "CODEX_PERMISSION_MISMATCH" });
+  }
+});
+
 test("unsupported settings update fails before native Codex reconnect", async () => {
   const { provider } = harness((method) => { throw new Error(`${method} unsupported`); });
   await assert.rejects(provider.prepareNativeSession({ nativeId: "existing" }, "yolo"), /thread\/settings\/update unsupported/);
