@@ -8,7 +8,7 @@ const bodyFonts = {
 };
 const codeFonts = {
   system: ["시스템 기본 고정폭", "ui-monospace, monospace"],
-  d2: ["D2Coding", 'D2Coding, "D2CodingLigature Nerd Font Mono", "Noto Sans Mono CJK KR", monospace'],
+  d2: ["D2Coding", 'D2Coding, "D2CodingLigature Nerd Font", "Noto Sans Mono CJK KR", monospace'],
   jetbrains: ["JetBrains Mono", '"JetBrains Mono", "JetBrainsMono Nerd Font Mono", "Noto Sans Mono CJK KR", monospace'],
   cascadia: ["Cascadia Mono", '"Cascadia Mono", Consolas, "Noto Sans Mono CJK KR", monospace'],
   menlo: ["Menlo", 'Menlo, "DejaVu Sans Mono", monospace'],
