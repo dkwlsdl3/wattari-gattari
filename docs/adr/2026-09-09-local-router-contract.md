@@ -15,11 +15,11 @@ model과 reasoning effort를 선택합니다. Waga는 라우팅 정책을 재현
 호출 형식은 다음과 같습니다.
 
 ```text
-node src/cli.mjs route --provider codex|claude --prompt TEXT --cwd ABSOLUTE_PATH --json
+node src/cli.mjs route --provider codex|claude --prompt=TEXT --cwd ABSOLUTE_PATH --json
 ```
 
 - `provider`는 `codex` 또는 `claude`입니다.
-- `prompt`는 trim 후 비어 있지 않은 UTF-8 문자열이며 Waga는 128KiB 이하로 제한합니다.
+- `prompt`는 trim 후 비어 있지 않은 UTF-8 문자열입니다. Waga는 Linux의 인자 한도에서 `--prompt=`와 종료 바이트를 뺀 131,062바이트까지 전달합니다.
 - `cwd`는 호출 작업 디렉터리의 절대경로입니다.
 - `--json`은 기계 호출 플래그입니다. 라우터는 성공 시 stdout에 JSON 한 줄만 씁니다.
 - 로그와 오류는 stdout에 섞지 않습니다.

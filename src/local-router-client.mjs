@@ -50,7 +50,8 @@ const CONTRACT_VERSION = 1;
 const ROUTING_PROVIDERS = new Set(["codex", "claude"]);
 const ROUTING_TIERS = new Set(["fast", "routine", "complex", "critical"]);
 const ROUTING_CONFIDENCE = new Set(["low", "medium", "high"]);
-const MAX_PROMPT_BYTES = 128 * 1024;
+// Leave room for the option prefix and terminating NUL in Linux's argv entry.
+const MAX_PROMPT_BYTES = 128 * 1024 - Buffer.byteLength("--prompt=") - 1;
 const ROUTING_FIELDS = new Set([
   "contractVersion", "provider", "model", "effort", "label", "tier", "score", "confidence",
   "skills", "reasons", "cwd", "source", "issueRefs", "issues", "warnings",
@@ -193,8 +194,9 @@ export class LocalRouterClient {
 
   async route({ provider = "codex", prompt = "", cwd = process.cwd(), onProgress = () => {} } = {}) {
     if (!ROUTING_PROVIDERS.has(provider)) throw new TypeError(`local-llm-router provider is unsupported: ${provider}`);
-    if (typeof prompt !== "string" || !prompt.trim()) throw new TypeError("local-llm-router prompt is required");
-    if (Buffer.byteLength(prompt.trim(), "utf8") > MAX_PROMPT_BYTES) throw new TypeError(`local-llm-router prompt must be at most ${MAX_PROMPT_BYTES} UTF-8 bytes`);
+    const routingPrompt = typeof prompt === "string" ? prompt.trim() : "";
+    if (!routingPrompt) throw new TypeError("local-llm-router prompt is required");
+    if (Buffer.byteLength(routingPrompt, "utf8") > MAX_PROMPT_BYTES) throw new TypeError(`local-llm-router prompt must be at most ${MAX_PROMPT_BYTES} UTF-8 bytes`);
     if (typeof cwd !== "string" || !cwd.trim()) throw new TypeError("local-llm-router cwd is required");
     const normalizedCwd = path.resolve(cwd);
     onProgress({ message: "local-llm-router 실행 준비 중" });
@@ -203,7 +205,7 @@ export class LocalRouterClient {
       project.entry,
       "route",
       "--provider", provider,
-      "--prompt", String(prompt),
+      `--prompt=${routingPrompt}`,
       "--cwd", normalizedCwd,
       "--json",
     ];
