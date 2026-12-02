@@ -348,7 +348,7 @@ test("real tmux independent docks share frontends while selection, resize and ex
   assert.equal(await checked(["display-message", "-p", "-t", windowId, "#{pane_pid}"]), panePid);
 });
 
-test("Codex selection waits for post-attach permission checks on new, forced, dead, and reused views", { skip: !hasTmux, timeout: 30_000 }, async t => {
+test("Codex launch and F4 verify permissions while Enter reuses a live frontend without policy changes", { skip: !hasTmux, timeout: 30_000 }, async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "waga-proof-attach-gate-"));
   const prefix = ["-S", path.join(root, "tmux.sock"), "-f", "/dev/null"];
   const env = { ...process.env, XDG_STATE_HOME: path.join(root, "state"), WAGA_TMUX_SESSION: "waga-proof-gate", WAGA_TMUX_INDEPENDENT: "1" };
@@ -372,6 +372,7 @@ test("Codex selection waits for post-attach permission checks on new, forced, de
   await call(["select-window", "-t", `${env.WAGA_TMUX_SESSION}:overview`]);
   const reused = await workspace.focusOrOpen(session, command());
   assert.equal(reused.windowId, opened.windowId);
+  assert.equal(checks, 1, "reusing a live frontend must preserve its policy");
   await call(["select-window", "-t", `${env.WAGA_TMUX_SESSION}:overview`]);
   await workspace.focusOrOpen(session, command(), { force: true });
   await call(["set-window-option", "-t", opened.windowId, "remain-on-exit", "on"]);
@@ -379,8 +380,8 @@ test("Codex selection waits for post-attach permission checks on new, forced, de
   await call(["send-keys", "-t", opened.windowId, "C-c"]);
   await waitFor(async () => (await call(["display-message", "-p", "-t", opened.windowId, "#{pane_dead}"])).stdout.trim() === "1");
   await workspace.focusOrOpen(session, command());
-  assert.equal(checks, 4);
+  assert.equal(checks, 3);
   await call(["select-window", "-t", `${env.WAGA_TMUX_SESSION}:overview`]);
-  await assert.rejects(workspace.focusOrOpen(session, { ...command(), async afterAttach() { throw new Error("permission mismatch"); } }), /permission mismatch/);
+  await assert.rejects(workspace.focusOrOpen(session, { ...command(), async afterAttach() { throw new Error("permission mismatch"); } }, { force: true }), /permission mismatch/);
   assert.equal(await selected(), "overview");
 });
