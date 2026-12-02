@@ -20,6 +20,16 @@ test("service restart preserves browser authentication and private token", async
     headers: { "Content-Type": "application/json", Origin: first.origin }, body: JSON.stringify({ token }) });
   assert.equal(auth.status, 200);
   const cookie = auth.headers.get("set-cookie").split(";", 1)[0];
+  const otherToken = "b".repeat(64);
+  const other = await startWebServer({ bridge, port: 0, token: otherToken });
+  t.after(() => other.close());
+  const otherAuth = await fetch(`${other.origin}/api/auth`, { method: "POST",
+    headers: { "Content-Type": "application/json", Origin: other.origin }, body: JSON.stringify({ token: otherToken }) });
+  assert.equal(otherAuth.status, 200);
+  const cookieJar = `${cookie}; ${otherAuth.headers.get("set-cookie").split(";", 1)[0]}`;
+  for (const web of [first, other]) {
+    assert.equal((await fetch(`${web.origin}/api/sessions`, { headers: { Cookie: cookieJar } })).status, 200);
+  }
   await first.close();
   const second = await startWebServer({ bridge, port: Number(new URL(first.origin).port), token: serviceToken(file) });
   t.after(() => second.close());

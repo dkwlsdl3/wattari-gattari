@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { once } from "node:events";
+import { WebSocket } from "ws";
 import http from "node:http";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -60,9 +62,15 @@ test("attachments save exact bytes to unique private paths and only uploaded ras
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "waga-web-attachment-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const attachmentsDirectory = path.join(root, "attachments");
-  const workStore = new WorkStore(path.join(root, "works"));
+  const workStore = new WorkStore(path.join(root, "works"), { maxPerSession: 1 });
   let messages = [];
-  const f = await fixture(t, { history: async () => ({ messages, nextCursor: null }) }, { attachmentsDirectory, workStore });
+  const f = await fixture(t, { history: async () => ({ messages, nextCursor: null }), connection: async () => ({}) }, {
+    attachmentsDirectory, workStore,
+    terminalFactory: async () => ({ onData() {}, onExit() {}, kill() {}, async write(data) {
+      assert.equal(data, "\r");
+      messages.push({ id: "sent-attachment", role: "user", text: saved[1].path });
+    } }),
+  });
   const bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 255]);
   const upload = (name, { target = id, cookie = f.cookie, origin = f.web.origin, body = bytes,
     type = "application/octet-stream" } = {}) => fetch(
@@ -121,7 +129,9 @@ test("attachments save exact bytes to unique private paths and only uploaded ras
   messages = [{ id: "text-only", role: "user", text: instruction }];
   const review = `/api/sessions/${encodeURIComponent(id)}/review`;
   assert.equal((await f.request(review)).status, 401);
-  assert.deepEqual((await (await f.get(review)).json()).artifacts, []);
+  const legacyReview = await (await f.get(review)).json();
+  assert.deepEqual(legacyReview.artifacts, []);
+  assert.equal(legacyReview.attachmentsRecordedOnly, true);
   const workRoute = `/api/works?session=${encodeURIComponent(id)}`;
   const workId = crypto.randomUUID();
   assert.equal((await f.post(workRoute, { id: workId, instruction, attachments: [linkedFile] })).status, 400);
@@ -134,6 +144,26 @@ test("attachments save exact bytes to unique private paths and only uploaded ras
     { id: "reply-with-path", role: "assistant", text: saved[1].path });
   const evidence = await (await f.get(review)).json();
   assert.deepEqual(evidence.artifacts, [{ kind: "image", messageId: "uploaded-screenshot", title: path.basename(saved[0].path), path: saved[0].path, preview: previewURL(saved[0].path) }]);
+
+  await fs.writeFile(path.join(workStore.directory, `${crypto.randomUUID()}.json`), "");
+  const next = { id: crypto.randomUUID(), instruction: saved[1].path, attachments: [saved[1].path] };
+  assert.equal((await f.post(workRoute, next)).status, 409);
+  const sent = await f.post(`/api/sessions/${encodeURIComponent(id)}/sent-attachments`, next);
+  assert.equal(sent.status, 201);
+  assert.deepEqual(await sent.json(), { id: next.id });
+  const { ticket } = await (await f.post(`/api/sessions/${encodeURIComponent(id)}/terminal`, {})).json();
+  const socket = new WebSocket(`${f.web.origin.replace("http:", "ws:")}/api/terminal?ticket=${ticket}`, {
+    headers: { Cookie: f.cookie, Origin: f.web.origin },
+  });
+  t.after(() => socket.terminate());
+  const [ready] = await once(socket, "message");
+  assert.equal(JSON.parse(ready).type, "ready");
+  const reply = once(socket, "message");
+  socket.send(JSON.stringify({ type: "input", id: 1, data: "\r", attachmentId: next.id }));
+  assert.deepEqual(JSON.parse((await reply)[0]), { type: "input-result", id: 1 });
+  const updated = await (await f.get(review)).json();
+  assert.deepEqual(updated.artifacts.map(({ messageId }) => messageId), ["sent-attachment", "uploaded-screenshot"]);
+  assert.equal(workStore.list(id).length, 1);
 });
 
 test("web requires local authentication and same-origin JSON for mutations", async t => {
@@ -232,6 +262,38 @@ test("web limits outstanding requests and rejects invalid inputs without submitt
   for (let index = 0; index < 2; index++) assert.equal((await f.post("/api/query", { operationId: crypto.randomUUID(), target: id, message: "question" })).status, 202);
   assert.equal((await f.post("/api/query", { operationId: crypto.randomUUID(), target: id, message: "question" })).status, 429);
   pending.forEach(resolve => resolve({ reply: "ok" })); await tick();
+});
+
+test("concurrent session creation shares admission after a slow workspace lookup", async t => {
+  const entered = Promise.withResolvers(), discovery = Promise.withResolvers(), finishes = Promise.withResolvers();
+  let now = 0, calls = 0;
+  const f = await fixture(t, { discover: async () => {
+    if (now) { entered.resolve(); await discovery.promise; }
+    return { sessions: [session], warnings: [] };
+  }, create: async () => {
+    calls++;
+    await finishes.promise;
+    return { provider: "codex", nativeId: "proof-create" };
+  } }, { cwd: "/tmp", now: () => now });
+  t.after(() => { discovery.resolve(); finishes.resolve(); });
+  await f.get("/api/sessions");
+  now += 6000;
+  let received = 0;
+  const bodies = Promise.withResolvers();
+  f.web.server.on("request", request => {
+    if (request.url === "/api/create") request.once("end", () => { if (++received === 4) bodies.resolve(); });
+  });
+  const input = { operationId: crypto.randomUUID(), workspace: session.cwd, provider: "codex", message: "proof" };
+  const first = f.post("/api/create", input);
+  await entered.promise;
+  const pending = [first, f.post("/api/create", input), ...[1, 2].map(() => f.post("/api/create", { ...input, operationId: crypto.randomUUID() }))];
+  await bodies.promise;
+  await tick();
+  discovery.resolve();
+  const responses = await Promise.all(pending);
+  assert.deepEqual(responses.map(response => response.status).sort(), [202, 202, 202, 429]);
+  assert.equal(calls, 2);
+  finishes.resolve();
 });
 
 test("new work uses provider defaults in the configured workspace and refreshes discovery", async t => {
@@ -636,13 +698,18 @@ test('ordinary active sessions collect automatically before opening their execut
  const directory=await fs.mkdtemp(path.join(os.tmpdir(),'waga-proof-web-native-'));t.after(()=>fs.rm(directory,{recursive:true,force:true}));
  const executionStore=new ExecutionStore(directory),records=JSON.parse(await fs.readFile(new URL('./fixtures/native-executions/codex.json',import.meta.url))).records;
  const second={...session,id:'codex:other',nativeId:'other',name:'waga-proof-other'};
- const f=await fixture(t,{discover:async()=>({sessions:[session,second],warnings:[]}),execution:async()=>({records,nextCursor:null}),
-   history:async()=>({messages:records.map(row=>codexConversationItem(row,undefined,true)),nextCursor:null})},{executionStore});
+ const final = { item: { type: "agentMessage", id: "final-result", phase: "final_answer", text: "최종 응답" } };
+ const limitedChange = structuredClone(records.find(row => row.item.type === "fileChange"));
+ limitedChange.item.changes[0].diff = "a".repeat(4012);
+ const secondRecords = [limitedChange, final];
+ const recordsFor = target => target.id === second.id ? secondRecords : records;
+ const f=await fixture(t,{discover:async()=>({sessions:[session,second],warnings:[]}),execution:async target=>({records:recordsFor(target),nextCursor:null}),
+   history:async target=>({messages:recordsFor(target).map(row=>codexConversationItem(row,undefined,true)),nextCursor:null})},{executionStore});
  for(let i=0;i<30&&!executionStore.native(second);i++)await tick();
  assert.ok(executionStore.native(session));assert.ok(executionStore.native(second));
  const viewed = await (await f.get("/api/sessions")).json();
- const result = records.find(row => row.item.type === "agentMessage").item;
- assert.deepEqual(viewed.sessions.find(row => row.id === session.id).attention, { kind: "result", messageId: result.id });
+ assert.equal(viewed.sessions.find(row => row.id === session.id).attention, undefined);
+ assert.deepEqual(viewed.sessions.find(row => row.id === second.id).attention, { kind: "result", messageId: final.item.id });
  const { artifacts } = await (await f.get(`/api/sessions/${encodeURIComponent(session.id)}/review`)).json();
  const change = records.find(row => row.item.type === "fileChange").item;
  assert.deepEqual(artifacts.find(artifact => artifact.kind === "change"), {
@@ -678,12 +745,16 @@ test("web global sessions keep the owning PC even when native IDs and names matc
   let now = 0, reachable = true;
   const older = { id:"older", name:"Older PC", ssh:"user@older", command:"waga" };
   const current = { id:"current", name:"Current PC", ssh:"user@current", command:"waga" };
+  const slow = { id:"slow", name:"Slow PC", ssh:"user@slow", command:"waga" };
+  const slowResult = Promise.withResolvers();
+  t.after(() => slowResult.resolve());
   const calls = [];
   const message = { id:"answer", role:"assistant", text:"Current PC answer" };
   const f = await fixture(t, {}, {
     now: () => now,
-    readHosts: () => ({ local:{ id:"local", name:"Local PC" }, hosts:[older, current] }),
+    readHosts: () => ({ local:{ id:"local", name:"Local PC" }, hosts:[older, current, slow] }),
     remoteQuery: async host => {
+      if (host.id === slow.id) await slowResult.promise;
       if (!reachable && host.id === current.id) throw Error("offline");
       return { sessions:[session], warnings:[], openSession:true, webHistory:host.id === current.id };
     },
@@ -694,9 +765,10 @@ test("web global sessions keep the owning PC even when native IDs and names matc
   });
   const route = id => `/api/hosts/${id}/sessions/${encodeURIComponent(session.id)}`;
   assert.equal((await f.request("/api/hosts")).status, 401);
-  const { hosts } = await (await f.get("/api/hosts")).json();
-  assert.deepEqual(hosts.map(host => host.sessions[0].id), [`older/${session.id}`, `current/${session.id}`]);
-  assert.deepEqual(hosts.map(host => host.sessions[0].nativeSessionId), [session.id, session.id]);
+  const { hosts } = await (await fetch(`${f.web.origin}/api/hosts`, { headers: { Cookie: f.cookie }, signal: AbortSignal.timeout(1000) })).json();
+  assert.deepEqual(hosts.flatMap(host => host.sessions.map(row => row.id)), [`older/${session.id}`, `current/${session.id}`]);
+  assert.deepEqual(hosts.flatMap(host => host.sessions.map(row => row.nativeSessionId)), [session.id, session.id]);
+  assert.equal(hosts.find(host => host.id === slow.id).status, "unknown");
   assert.equal((await f.get(`${route("older")}/messages`)).status, 409);
   assert.equal((await f.get(`${route("unknown")}/messages`)).status, 404);
   const history = await (await f.get(`${route("current")}/messages?cursor=opaque`)).json();
@@ -705,6 +777,7 @@ test("web global sessions keep the owning PC even when native IDs and names matc
   const spec = await (await f.post(`${route("current")}/connection`, {})).json();
   assert.equal(spec.command, "ssh");
   assert.ok(spec.args.includes(current.ssh));
+  slowResult.resolve(); await tick();
   now += 10_001; reachable = false;
   const disconnected = (await (await f.get("/api/hosts")).json()).hosts.find(host => host.id === current.id);
   assert.equal(disconnected.status, "stale");

@@ -15,13 +15,13 @@ import { RunStore } from "./run-store.mjs";
 import { handoffText } from "./work-context.mjs";
 import { WorkStore } from "./work-store.mjs";
 import { WorkAssistant, workSources, sourceVersion } from "./work-assistant.mjs";
-import { WorkTracker } from "./work-tracker.mjs";
+import { WorkTracker, needsWorkObservation } from "./work-tracker.mjs";
 import { sampleResources } from "./resource-gate.mjs";
 import { ExecutionStore } from "./execution-store.mjs";
 import { WorkflowStore } from "./workflow-store.mjs";
 import { installWebTerminal } from "./web-terminal.mjs";
 import { historyStreams } from "./history-stream.mjs";
-import { claudeConversationRecord, codexConversationItem } from "./session-history.mjs";
+import { claudeConversationRecord, codexConversationItem, isCodexAnswerPhase } from "./session-history.mjs";
 import { WagaSettingsStore } from "./waga-settings.mjs";
 import { WebAppearanceStore } from "./web-appearance-store.mjs";
 import { spanChanges } from "./web/executions.mjs";
@@ -49,7 +49,7 @@ const ASSETS = new Map([
   ["/xterm.css", [new URL(import.meta.resolve("@xterm/xterm/css/xterm.css")), "text/css; charset=utf-8"]],
   ["/style.css", ["style.css", "text/css; charset=utf-8"]],
 ]);
-const COOKIE = "waga_web";
+const LEGACY_COOKIE = "waga_web";
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -194,6 +194,17 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
   readHosts = loadHosts, remoteQuery = queryHost, remoteHistory = queryHostHistory,
   attachmentsDirectory = path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state"), "wattari-gattari", "attachments") } = {}) {
   if (!bridge) throw new TypeError("A session bridge is required");
+  const attachmentRoot = path.resolve(attachmentsDirectory);
+  // Match native user messages by fingerprint and explicit upload metadata.
+  const sentAttachments = new WorkStore(path.join(attachmentRoot, "sent"), { attachmentsOnly: true });
+  async function validateAttachments(files) {
+    if (!Array.isArray(files)) throw fail(400, "첨부 이미지 목록이 필요합니다.");
+    const paths = [...new Set(files)];
+    for (const filename of paths) {
+      if (!await resolveAttachmentImage(attachmentRoot, filename)) throw fail(400, "저장된 첨부 이미지를 찾을 수 없습니다.");
+    }
+    return paths;
+  }
   const assets = new Map(await Promise.all([...ASSETS].map(async ([route, [file, type]]) =>
     [route, { type, data: await fs.readFile(file instanceof URL ? file : new URL(`./web/${file}`, import.meta.url)) }])));
   const jobs = new Map(), previews = new Map(), attention = new Map();
@@ -206,18 +217,21 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
   let active = 0, closing = false, closed = null;
   let globalDock, nextHostsRefresh = 0;
   async function connectedHosts() {
-    if (!globalDock || now() >= nextHostsRefresh) {
+    if (!globalDock || now() >= nextHostsRefresh && !globalDock.pending) {
       const config = readHosts();
       if (!globalDock) globalDock = new GlobalDock(config, { query: remoteQuery });
       else globalDock.config = config;
       nextHostsRefresh = now() + 10_000;
-      await globalDock.refresh();
-    } else if (globalDock.pending) await globalDock.pending;
+      const first = Promise.withResolvers();
+      await Promise.race([globalDock.refresh(first.resolve), first.promise]);
+    }
     return globalDock.rows();
   }
   const noteAttention = (session, rows) => {
     const latestInput = rows.findLastIndex(row => row.role === "user");
-    const result = rows.slice(latestInput + 1).findLast(row => row.id && (row.role === "assistant" || row.role === "activity" && row.state === "error"));
+    const result = rows.slice(latestInput + 1).findLast(row => row.id && (
+      row.role === "assistant" && (session.provider !== "codex" || isCodexAnswerPhase(row.phase))
+      || row.role === "activity" && row.state === "error"));
     if (result) attention.set(session.id, { messageId: result.id, kind: result.role === "assistant" ? "result" : "error" });
     else attention.delete(session.id);
   };
@@ -228,7 +242,7 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
       : records.map(row => codexConversationItem(row, undefined, true)).filter(Boolean);
     noteAttention(session, rows);
   } });
-  const tracker = new WorkTracker({ bridge, store: workStore, executions: executionStore, assistant, now });
+  const tracker = new WorkTracker({ bridge, store: workStore, executions: executionStore, now });
   const trackPage = (session, page) => {
     noteAttention(session, page.messages);
     try { page.work = tracker.observe({ ...session, status: tracker.sessions.get(session.id)?.status ?? session.status }, page); }
@@ -264,7 +278,12 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
     response.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
     response.end(JSON.stringify(value));
   };
-  let origin;
+  let origin, cookieName;
+  const authenticated = request => {
+    const cookies = request.headers.cookie?.split(/;\s*/) ?? [];
+    const value = name => cookies.find(cookie => cookie.startsWith(`${name}=`))?.slice(name.length + 1);
+    return sameSecret(value(cookieName) ?? value(LEGACY_COOKIE), token);
+  };
   const server = http.createServer({ maxHeaderSize: 8192, requestTimeout: 15_000 }, async (request, response) => {
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("X-Content-Type-Options", "nosniff");
@@ -285,11 +304,10 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
       if (request.method === "POST" && !nativeRun && request.headers.origin !== origin) throw fail(403, "동일한 웹 화면에서 요청해 주세요.");
       if (request.method === "POST" && url.pathname === "/api/auth") {
         if (!sameSecret((await body(request)).token, token)) throw fail(401, "실행 시 표시된 접속 링크를 열어 주세요.");
-        response.setHeader("Set-Cookie", `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/`);
+        response.setHeader("Set-Cookie", `${cookieName}=${token}; HttpOnly; SameSite=Strict; Path=/`);
         json(response, 200, { authenticated: true }); return;
       }
-      const cookie = request.headers.cookie?.split(/;\s*/).find(value => value.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1);
-      if (!nativeRun && !sameSecret(cookie, token)) throw fail(401, "실행 시 표시된 접속 링크를 열어 주세요.");
+      if (!nativeRun && !authenticated(request)) throw fail(401, "실행 시 표시된 접속 링크를 열어 주세요.");
       if (closing) throw fail(503, "웹 서버가 종료 중입니다.");
       if (url.pathname === "/api/appearance") {
         if (request.method === "GET") { json(response, 200, { appearance: appearanceStore.load() }); return; }
@@ -314,8 +332,9 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
       if (remote) {
         const hostId = decodeURIComponent(remote[1]), sessionId = decodeURIComponent(remote[2]);
         const host = (await connectedHosts()).find(row => !row.local && row.id === hostId);
-        if (!host?.summary?.sessions.some(row => row.id === sessionId)) throw fail(404, "등록된 PC에서 세션을 찾을 수 없습니다.");
+        if (!host) throw fail(404, "등록된 PC를 찾을 수 없습니다.");
         if (!["available", "partial"].includes(host.status)) throw fail(503, "원격 PC의 연결을 확인해 주세요.");
+        if (!host.summary?.sessions.some(row => row.id === sessionId)) throw fail(404, "등록된 PC에서 세션을 찾을 수 없습니다.");
         if (request.method === "POST" && remote[3] === "connection") {
           if (!host.summary.openSession) throw fail(409, "이 PC의 Waga는 세션 직접 연결을 지원하지 않습니다.");
           json(response, 200, remoteCommand(host, { interactive: true, sessionId })); return;
@@ -357,13 +376,7 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
             workStore.reconcile(scopeSession.id, [bundle.message]);
             json(response, 200, workStore.observe(bundle.message, scopeSession)); return;
           }
-          if (input.attachments !== undefined) {
-            if (!Array.isArray(input.attachments)) throw fail(400, "첨부 이미지 목록이 필요합니다.");
-            input.attachments = [...new Set(input.attachments)];
-            for (const filename of input.attachments) {
-              if (!await resolveAttachmentImage(path.resolve(attachmentsDirectory), filename)) throw fail(400, "저장된 첨부 이미지를 찾을 수 없습니다.");
-            }
-          }
+          if (input.attachments !== undefined) input.attachments = await validateAttachments(input.attachments);
           const history = await bridge.history(scopeSession, { activities: false });
           json(response, 201, workStore.create(input, scopeSession, history.messages)); return;
         }
@@ -523,17 +536,28 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
         }));
         json(response, 200, { sessions: webSessions(sessions), warnings, cwd, usage }); return;
       }
+      const sentMatch = /^\/api\/sessions\/([^/]+)\/sent-attachments$/.exec(url.pathname);
+      if (request.method === "POST" && sentMatch) {
+        const selected = (await discover()).sessions.find(row => row.id === decodeURIComponent(sentMatch[1]));
+        if (!selected) throw fail(404, "세션을 찾을 수 없습니다.");
+        const { id, instruction, attachments } = await body(request, 128 * 1024);
+        const files = await validateAttachments(attachments);
+        if (!files.length) throw fail(400, "첨부 이미지가 필요합니다.");
+        const history = await bridge.history(selected, { activities: false });
+        const saved = sentAttachments.create({ id, instruction, attachments: files }, selected, history.messages);
+        json(response, 201, { id: saved.id }); return;
+      }
       const attachmentMatch = /^\/api\/sessions\/([^/]+)\/attachments$/.exec(url.pathname);
       if (request.method === "POST" && attachmentMatch) {
         const id = decodeURIComponent(attachmentMatch[1]);
         if (!(await discover()).sessions.some(row => row.id === id)) throw fail(404, "세션을 찾을 수 없습니다.");
-        const filename = await saveAttachment(request, response, path.resolve(attachmentsDirectory), url.searchParams.get("name"));
+        const filename = await saveAttachment(request, response, attachmentRoot, url.searchParams.get("name"));
         const preview = attachmentImageType(filename) ? imagePreview(path.basename(path.dirname(filename))) : undefined;
         json(response, 201, { path: filename, preview }); return;
       }
       const imageMatch = /^\/api\/attachment-images\/(upload-[a-zA-Z0-9]{6})$/.exec(url.pathname);
       if (request.method === "GET" && imageMatch) {
-        const image = await readAttachmentImage(attachmentsDirectory, imageMatch[1]);
+        const image = await readAttachmentImage(attachmentRoot, imageMatch[1]);
         response.writeHead(200, { "Content-Type": image.type, "Cross-Origin-Resource-Policy": "same-origin" });
         response.end(image.data); return;
       }
@@ -605,8 +629,18 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
           try { spans = nativeExecution(session, (await bridge.execution(session)).records, spans); }
           catch { warning = "변경 기록을 갱신하지 못했습니다. 수집된 내용만 표시합니다."; }
         }
-        const works = workStore.reconcile(session.id, page.messages);
-        json(response, 200, { artifacts: await reviewArtifacts(path.resolve(attachmentsDirectory), page.messages, spans, session, works), warning });
+        const attachments = [
+          ...workStore.reconcile(session.id, page.messages),
+          ...sentAttachments.reconcile(session.id, page.messages),
+        ];
+        if (spans.some(span => span.events?.some(event => event.name === "changes-limited"))) {
+          warning = [warning, "변경 파일은 도구 호출별로 처음 40개까지 표시합니다."].filter(Boolean).join(" ");
+        }
+        json(response, 200, {
+          artifacts: await reviewArtifacts(attachmentRoot, page.messages, spans, session, attachments),
+          warning,
+          attachmentsRecordedOnly: page.messages.some(row => row.role === "user"),
+        });
         return;
       }
       if (request.method === "GET" && url.pathname === "/api/requests") {
@@ -616,11 +650,8 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
       if (request.method !== "POST" || !["/api/instruct", "/api/query", "/api/create", "/api/recover"].includes(url.pathname)) throw fail(404, "없는 경로입니다.");
       const input = await body(request);
       if (!UUID.test(input.operationId ?? "")) throw fail(400, "요청 식별자가 필요합니다.");
-      const previous = jobs.get(input.operationId);
-      if (previous) {
-        json(response, 202, { operationId: previous.operationId }); return;
-      }
-      if (active >= 2) throw fail(429, "진행 중인 요청이 끝난 뒤 보내 주세요.");
+      const accept = () => json(response, 202, { operationId: input.operationId });
+      if (jobs.has(input.operationId)) { accept(); return; }
       const kind = url.pathname.slice(5);
       if (kind !== "recover" && (typeof input.message !== "string" || !input.message.trim() || input.message.length > 16_000)) throw fail(400, "1~16,000자의 내용을 입력해 주세요.");
       if (["query", "instruct"].includes(kind) && !/^(claude|codex):[^\s]{1,200}$/.test(input.target ?? "")) throw fail(400, "세션 ID가 필요합니다.");
@@ -639,6 +670,9 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
         if (input.workspace !== cwd && !(await discover()).sessions.some(row => workspaceOf(row) === input.workspace)) throw fail(400, "목록에 있는 프로젝트 폴더를 선택해 주세요.");
         createCwd = input.workspace;
       }
+      // Admission happens after asynchronous validation, in the same turn as reservation.
+      if (jobs.has(input.operationId)) { accept(); return; }
+      if (active >= 2) throw fail(429, "진행 중인 요청이 끝난 뒤 보내 주세요.");
       const job = { operationId: input.operationId, kind, target: input.target, provider: input.provider,
         workflowId: input.workflowId, nodeId: input.nodeId,
         requestId: input.requestId, state: "starting", createdAt: now(), updatedAt: now(), events: [] };
@@ -696,7 +730,7 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
       };
       // The response does not own the exchange: browser disconnection never resends or cancels it.
       void operation();
-      json(response, 202, { operationId: job.operationId });
+      accept();
     } catch (error) {
       if (!response.headersSent) json(response, error.status ?? 502, { error: { message: error.message, code: error.code } });
       else response.end();
@@ -704,10 +738,15 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
   });
   const terminals = installWebTerminal(server, {
     now, terminalFactory,
-    beforeSubmit: (id, target) => workStore.submitted(id, target),
-    afterSubmit: id => { const work = workStore.delivered(id); tracker.watch(work.session); void tracker.tick(); },
+    beforeSubmit: (id, target, attachment) => (attachment ? sentAttachments : workStore).submitted(id, target),
+    afterSubmit: (id, attachment) => {
+      if (attachment) { sentAttachments.delivered(id); return; }
+      const work = workStore.delivered(id);
+      tracker.watch(work.session);
+      void tracker.tick();
+    },
     authorize: request => request.headers.host === new URL(origin).host && request.headers.origin === origin
-      && sameSecret(request.headers.cookie?.split(/;\s*/).find(value => value.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1), token),
+      && authenticated(request),
     connection: target => bridge.connection(target, { cwd: filterCwd }),
   });
   await new Promise((resolve, reject) => {
@@ -715,6 +754,7 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
     server.listen(port, "127.0.0.1", resolve);
   });
   origin = `http://127.0.0.1:${server.address().port}`;
+  cookieName = `waga_web_${server.address().port}`;
   const restored = new Set();
   const collect = async () => { try {
     if (closing) return;
@@ -723,7 +763,7 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
     for (const id of attention.keys()) if (!activeIds.has(id)) attention.delete(id);
     for (const session of sessions) if (!restored.has(session.id)) {
       restored.add(session.id);
-      if (workStore.list(session.id).some(work => work.analysis?.state === 'running' || work.submitAttemptedAt && !work.analysis)) tracker.watch(session);
+      if (workStore.list(session.id).some(needsWorkObservation)) tracker.watch(session);
     }
     if (typeof bridge.execution === "function") await collector.sweep(sessions);
   } catch { /* Discovery errors remain visible through the sessions API. */ } };

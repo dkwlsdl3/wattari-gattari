@@ -45,10 +45,20 @@ export function eventContent(key, value) {
 export function spanChanges(span) {
   const events = span.events ?? [], name = tool(span), result = [];
   const explicit = events.filter(event => typeof event.content?.diff === "string");
-  if (explicit.length) return explicit.map(event => ({ path: event.content.file_path || span.file || "경로 미기록", diff: eventContent("diff", event.content.diff) }));
-  const before = events.find(event => typeof event.content?.before === "string")?.content.before;
-  const after = events.find(event => typeof event.content?.after === "string")?.content.after;
-  if (after !== undefined) return [{ path: span.file || "경로 미기록", before, after, requested: true }];
+  if (explicit.length) return explicit.map(event => ({
+    path: event.content.file_path || span.file || "경로 미기록",
+    diff: eventContent("diff", event.content.diff),
+    ...(event.limited ? { limited: true } : {}),
+  }));
+  const before = events.find(event => typeof event.content?.before === "string");
+  const after = events.find(event => typeof event.content?.after === "string");
+  if (after) return [{
+    path: span.file || "경로 미기록",
+    before: before?.content.before,
+    after: after.content.after,
+    requested: true,
+    ...(before?.limited || after.limited ? { limited: true } : {}),
+  }];
   // Existing stored records remain usable without recollecting older history.
   for (const event of events) {
     try {

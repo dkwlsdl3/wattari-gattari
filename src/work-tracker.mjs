@@ -1,11 +1,14 @@
 import { nativeSpanIdentity } from './native-execution.mjs';
 import crypto from 'node:crypto';
-import { mergeHistoryMessages } from './session-history.mjs';
+import { isCodexAnswerPhase, mergeHistoryMessages } from './session-history.mjs';
+
+export const needsWorkObservation = work => ['working', 'waiting', 'needs-input'].includes(work.progress?.state)
+  || Boolean(work.submitAttemptedAt && !work.progress);
 
 // Observe explicitly registered instructions without creating tasks or model jobs from chat.
 export class WorkTracker {
-  constructor({ bridge, store, executions, assistant, now = Date.now }) {
-    Object.assign(this, { bridge, store, executions, assistant, now });
+  constructor({ bridge, store, executions, now = Date.now }) {
+    Object.assign(this, { bridge, store, executions, now });
     this.sessions = new Map(); this.pending = null; this.closed = false;
   }
   watch(session) {
@@ -14,27 +17,30 @@ export class WorkTracker {
   }
   observe(session, page) {
     if (this.closed) return;
-    this.watch(session);
     const messages = page.messages ?? [];
-    this.store.reconcile(session.id, messages);
-    const original = messages.findLast(message => message.role === 'user');
-    if (!original?.id || !original.text?.trim() || original.text.length > 16000) return;
-    const work = this.store.list(session.id).find(row => row.messageId === original.id);
-    if (!work) return;
-    for (const previous of this.store.list(session.id)) {
-      if (previous.id !== work.id && ['working', 'waiting', 'needs-input'].includes(previous.progress?.state)
-        && messages.some(message => message.id === previous.messageId)) {
-        this.store.progress(previous.id, { ...previous.progress, state: 'continued', current: '' });
+    const works = this.store.reconcile(session.id, messages);
+    const index = messages.findLastIndex(message => message.role === 'user' && message.id);
+    const original = messages[index];
+    const workIndex = works.findIndex(row => row.messageId && row.messageId === original?.id);
+    const work = works[workIndex];
+    const earlierIds = new Set(messages.slice(0, Math.max(0, index)).map(message => message.id));
+    for (const [position, previous] of works.entries()) {
+      if (earlierIds.has(previous.messageId) && needsWorkObservation(previous)) {
+        works[position] = this.store.progress(previous.id, { ...previous.progress, state: 'continued', current: '' });
       }
     }
-    const index = messages.findIndex(message => message.id === original.id);
+    const updateObservation = () => {
+      if (works.some(needsWorkObservation)) this.watch(session);
+      else this.sessions.delete(session.id);
+    };
+    if (!work) { updateObservation(); return; }
     const window = messages.slice(index + 1), calls = window.filter(message => message.role === 'activity');
     const signature = crypto.createHash('sha256').update(JSON.stringify(window)).digest('hex');
     const changedAt = work.progress?.signature === signature ? work.progress.changedAt : this.now();
     const spans = this.executions.native(session)?.spans ?? [];
     const error = calls.findLast(call => call.state === 'error');
     const running = calls.findLast(call => call.state === 'running');
-    const response = window.findLast(message => message.role === 'assistant');
+    const response = window.findLast(message => message.role === 'assistant' && (session.provider !== 'codex' || isCodexAnswerPhase(message.phase)));
     const state = session.status === 'needs-input' ? 'needs-input' : session.status === 'working' || running ? 'working'
       : session.status === 'error' ? 'error' : response ? 'responded' : 'waiting';
     const progress = { state, signature, changedAt, calls: calls.length, errors: calls.filter(call => call.state === 'error').length,
@@ -43,8 +49,9 @@ export class WorkTracker {
       // Counts stay scoped to the instruction's exact tool item IDs.
       files: [...new Set(calls.flatMap(call => spans.filter(span => span.id === nativeSpanIdentity(session, call.id).id).map(span => span.file).filter(Boolean)))],
       response: response?.id };
-    if (JSON.stringify(progress) !== JSON.stringify(work.progress)) this.store.progress(work.id, progress);
-    return this.store.read(work.id);
+    if (JSON.stringify(progress) !== JSON.stringify(work.progress)) works[workIndex] = this.store.progress(work.id, progress);
+    updateObservation();
+    return works[workIndex];
   }
   tick() {
     if (this.closed) return Promise.resolve();

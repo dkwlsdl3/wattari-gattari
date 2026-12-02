@@ -84,6 +84,8 @@ test('old per-message interpretations are not relaunched by conversation trackin
 
 test('reading ordinary conversation does not register tasks or schedule model calls', async t => {
   const f = await fixture(t, { register: false }); f.session.status = 'idle'; f.messages.push({ id: 'a1', role: 'assistant', text: '응답입니다.' });
+  let reads = 0;
+  f.bridge.history = async () => { reads++; return { messages: f.messages }; };
   const web = await startWebServer({ bridge: f.bridge, cwd: f.root, port: 0, workStore: f.store, executionStore: f.executions, assistant: f.assistant, now: f.now });
   t.after(() => web.close());
   const headers = { Cookie: `waga_web=${web.url.split('#')[1]}` };
@@ -92,5 +94,6 @@ test('reading ordinary conversation does not register tasks or schedule model ca
   f.advance(3000);
   const deadline = Date.now() + 2300;
   while (!f.calls() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+  assert.equal(reads, 1);
   assert.equal(f.calls(), 0); assert.equal(f.writes(), 0);
 });

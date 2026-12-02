@@ -56,12 +56,14 @@ export function installWebTerminal(server, { authorize, connection, terminalFact
               && value.cols >= 20 && value.cols <= 300 && value.rows >= 5 && value.rows <= 120) terminal?.resize(value.cols, value.rows);
             else if (value.type === "input" && typeof value.data === "string" && value.data.length <= 16_384) {
               if (!terminal) throw new Error("입력 화면을 준비 중입니다.");
-              if (value.workId) {
-                if (value.data !== "\r" || value.question) throw new Error("작업 지시는 일반 대화 전송에만 연결할 수 있습니다.");
-                beforeSubmit?.(value.workId, entry.target);
+              const attachment = value.attachmentId !== undefined;
+              const id = attachment ? value.attachmentId : value.workId;
+              if (id !== undefined) {
+                if (value.data !== "\r" || value.question || (attachment && value.workId !== undefined)) throw new Error("전송 기록은 일반 대화 전송에만 연결할 수 있습니다.");
+                beforeSubmit?.(id, entry.target, attachment);
               }
               await terminal.write(value.data, { question: value.question });
-              if (value.workId) afterSubmit?.(value.workId);
+              if (id !== undefined) afterSubmit?.(id, attachment);
               send({ type: "input-result", id: value.id });
             }
             else throw new Error("잘못된 입력입니다.");
