@@ -9,7 +9,8 @@ import { withFileLock } from './file-lock.mjs';
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const fail = (status, message) => Object.assign(new Error(message), { status });
-const digest = value => crypto.createHash("sha256").update(value).digest("hex");
+const digest = value => crypto.createHash("sha256")
+  .update(value.replaceAll("\r\n", "\n").replaceAll("\r", "\n")).digest("hex");
 
 // Instructions are work metadata. Native transcripts and run evidence keep their owners.
 export class WorkStore {

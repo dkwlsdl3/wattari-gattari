@@ -68,7 +68,7 @@ test("attachments save exact bytes to unique private paths and only uploaded ras
     attachmentsDirectory, workStore,
     terminalFactory: async () => ({ onData() {}, onExit() {}, kill() {}, async write(data) {
       assert.equal(data, "\r");
-      messages.push({ id: "sent-attachment", role: "user", text: saved[1].path });
+      messages.push({ id: "sent-attachment", role: "user", text: `캡처 재확인\r${saved[1].path}` });
     } }),
   });
   const bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 255]);
@@ -146,7 +146,7 @@ test("attachments save exact bytes to unique private paths and only uploaded ras
   assert.deepEqual(evidence.artifacts, [{ kind: "image", messageId: "uploaded-screenshot", title: path.basename(saved[0].path), path: saved[0].path, preview: previewURL(saved[0].path) }]);
 
   await fs.writeFile(path.join(workStore.directory, `${crypto.randomUUID()}.json`), "");
-  const next = { id: crypto.randomUUID(), instruction: saved[1].path, attachments: [saved[1].path] };
+  const next = { id: crypto.randomUUID(), instruction: `캡처 재확인\n${saved[1].path}`, attachments: [saved[1].path] };
   assert.equal((await f.post(workRoute, next)).status, 409);
   const sent = await f.post(`/api/sessions/${encodeURIComponent(id)}/sent-attachments`, next);
   assert.equal(sent.status, 201);
