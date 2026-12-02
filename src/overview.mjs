@@ -474,15 +474,20 @@ export function hasOverviewPreview(width, height) {
 function wrapPreviewLines(text, width) {
   const result = [];
   const clean = previewText(text);
+  const cellWidths = new Map();
   for (const paragraph of clean.split("\n")) {
     let line = "";
     let used = 0;
-    for (const grapheme of graphemes(paragraph)) {
-      const size = widthOf(grapheme);
+    for (const { segment } of graphemeSegmenter.segment(paragraph)) {
+      let size = cellWidths.get(segment);
+      if (size === undefined) {
+        size = widthOf(segment);
+        cellWidths.set(segment, size);
+      }
       if (line && used + size > width) {
         result.push(line); line = ""; used = 0;
       }
-      line += grapheme; used += size;
+      line += segment; used += size;
     }
     result.push(line);
   }
