@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { resolveClaudeConfigDirectory } from "./providers/claude-paths.mjs";
 
 const CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -60,9 +61,9 @@ function curlUsage(accessToken) {
   });
 }
 
-export async function readClaudeUsage({ homeDirectory = os.homedir(), now = Date.now, request = curlUsage } = {}) {
+export async function readClaudeUsage({ homeDirectory = os.homedir(), configDirectory = resolveClaudeConfigDirectory(homeDirectory), now = Date.now, request = curlUsage } = {}) {
   try {
-    const credentials = JSON.parse(await fs.readFile(path.join(homeDirectory, ".claude", ".credentials.json"), "utf8"));
+    const credentials = JSON.parse(await fs.readFile(path.join(configDirectory, ".credentials.json"), "utf8"));
     const oauth = credentials?.claudeAiOauth;
     if (typeof oauth?.accessToken !== "string" || !oauth.accessToken) return null;
     if (/[\u0000-\u0020\u007f"\\]/u.test(oauth.accessToken)) return null;

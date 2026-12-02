@@ -11,6 +11,7 @@ import { ClaudeTitleSync } from "../claude-title-sync.mjs";
 import { WAGA_SESSION_INSTRUCTIONS } from "../managed-session-instructions.mjs";
 import { defaultClaudeAliasPath, SessionAliasCatalog } from "../session-alias-catalog.mjs";
 import { ClaudePeerEndpoint } from "./claude-peer.mjs";
+import { resolveClaudeConfigDirectory } from "./claude-paths.mjs";
 import { claudeReplyOffset, readClaudeContinuation, readClaudeReply, readClaudeReceipt, waitForClaudeReply } from "./claude-reply.mjs";
 import { ClaudePreviewReader, readClaudeHistory, watchClaudeHistory } from "../session-preview.mjs";
 import { applyClaudeExecutionSettings, normalizeProviderExecutionSettings } from "../provider-execution.mjs";
@@ -34,8 +35,8 @@ async function acquirePeer(deadline, now) {
   } catch (error) { release(); throw error; }
 }
 
-async function defaultRun(args, { cwd, signal } = {}) {
-  return execFileAsync("claude", args, { cwd, signal, encoding: "utf8", maxBuffer: 4 * 1024 * 1024, timeout: 30_000 });
+async function defaultRun(args, { cwd, signal, env } = {}) {
+  return execFileAsync("claude", args, { cwd, signal, env, encoding: "utf8", maxBuffer: 4 * 1024 * 1024, timeout: 30_000 });
 }
 
 function canonical(value) {
@@ -88,7 +89,7 @@ function statusOf(row) {
 
 export class ClaudeProvider {
   name = "claude";
-  #home;
+  #configDirectory;
   #run;
   #endpointFactory;
   #aliases;
@@ -101,15 +102,16 @@ export class ClaudeProvider {
   #previewReader = new ClaudePreviewReader();
   #interactive;
 
-  constructor({ homeDirectory = os.homedir(), run = defaultRun, interactive = new ClaudeInteractive(), endpointFactory, aliasCatalog = null, titleSync = null, now = Date.now, usageReader = null, usageCacheMs = USAGE_CACHE_MS } = {}) {
+  constructor({ homeDirectory = os.homedir(), run, interactive = new ClaudeInteractive(), endpointFactory, aliasCatalog = null, titleSync = null, now = Date.now, usageReader = null, usageCacheMs = USAGE_CACHE_MS } = {}) {
     this.#interactive = interactive;
-    this.#home = homeDirectory;
-    this.#run = run;
+    this.#configDirectory = resolveClaudeConfigDirectory(homeDirectory);
+    const env = process.env.CLAUDE_CONFIG_DIR ? { ...process.env, CLAUDE_CONFIG_DIR: this.#configDirectory } : undefined;
+    this.#run = run ?? ((args, options) => defaultRun(args, { ...options, env }));
     this.#endpointFactory = endpointFactory ?? ((options) => new ClaudePeerEndpoint(options));
     this.#aliases = aliasCatalog ?? new SessionAliasCatalog(defaultClaudeAliasPath(process.env, homeDirectory));
     this.#titleSync = titleSync ?? new ClaudeTitleSync(path.join(path.dirname(defaultClaudeAliasPath(process.env, homeDirectory)), "claude-title-sync"));
     this.#now = now;
-    this.#usageReader = usageReader ?? (() => readClaudeUsage({ homeDirectory: this.#home, now: this.#now }));
+    this.#usageReader = usageReader ?? (() => readClaudeUsage({ configDirectory: this.#configDirectory, now: this.#now }));
     this.#usageCacheMs = usageCacheMs;
   }
 
@@ -124,7 +126,7 @@ export class ClaudeProvider {
     for (const row of parseClaudeAgents(stdout)) {
       if (!processAlive(row.pid)) continue;
       let registry;
-      try { registry = JSON.parse(fs.readFileSync(path.join(this.#home, ".claude", "sessions", `${row.pid}.json`), "utf8")); } catch { registry = {}; }
+      try { registry = JSON.parse(fs.readFileSync(path.join(this.#configDirectory, "sessions", `${row.pid}.json`), "utf8")); } catch { registry = {}; }
       if (registry?.pid !== row.pid || registry.sessionId !== row.sessionId) registry = {};
       if (registry.entrypoint === "waga-bridge") continue;
       let socketPath;
@@ -166,19 +168,19 @@ export class ClaudeProvider {
   }
 
   preview(session, { signal } = {}) {
-    return this.#previewReader.read(session, { homeDirectory: this.#home, signal });
+    return this.#previewReader.read(session, { configDirectory: this.#configDirectory, signal });
   }
 
   history(session, options = {}) {
-    return readClaudeHistory(session, { ...options, homeDirectory: this.#home });
+    return readClaudeHistory(session, { ...options, configDirectory: this.#configDirectory });
   }
 
   watchHistory(session, options = {}) {
-    return watchClaudeHistory(session, { ...options, homeDirectory: this.#home });
+    return watchClaudeHistory(session, { ...options, configDirectory: this.#configDirectory });
   }
 
   async execution(session, options = {}) {
-    const page = await readClaudeHistory(session, { ...options, homeDirectory: this.#home,
+    const page = await readClaudeHistory(session, { ...options, configDirectory: this.#configDirectory,
       mapRecord: row => row?.sessionId === session.sessionId && (options.agentId ? row.agentId === options.agentId : !row.isSidechain) && !row.isMeta
         && ["assistant", "user"].includes(row.type) ? row : null });
     return { records: page.messages, nextCursor: page.nextCursor, skipped: page.skipped };
@@ -253,7 +255,7 @@ export class ClaudeProvider {
     try {
       // The local queue wait may outlive the target; never submit to a stale socket.
       const current = await this.#currentTarget(session, deadline);
-      endpoint = this.#endpointFactory({ homeDirectory: this.#home, cwd: process.cwd() });
+      endpoint = this.#endpointFactory({ configDirectory: this.#configDirectory, cwd: process.cwd() });
       await endpoint.start({ socketDirectory: path.dirname(current.socketPath) });
       onProgress({ state: "submitting", delivery: "unknown" });
       const messageId = await endpoint.send(current.socketPath, envelope);
@@ -276,9 +278,9 @@ export class ClaudeProvider {
     let endpoint;
     try {
       const current = await this.#currentTarget(session, identityDeadline, identityError);
-      endpoint = this.#endpointFactory({ homeDirectory: this.#home, cwd: process.cwd() });
+      endpoint = this.#endpointFactory({ configDirectory: this.#configDirectory, cwd: process.cwd() });
       await endpoint.start({ socketDirectory: path.dirname(current.socketPath) });
-      const start = await claudeReplyOffset(current, this.#home);
+      const start = await claudeReplyOffset(current, this.#configDirectory);
       const since = Date.now();
       const envelope = buildPeerEnvelope({ message, requestId, expectsReply: true, replyTo: `uds:${endpoint.socketPath}` });
       onProgress({ state: "submitting", target: session.id, delivery: "unknown", fromSocket: endpoint.socketPath });
@@ -290,7 +292,7 @@ export class ClaudeProvider {
       const disposition = await endpoint.waitForDisposition(messageId, { timeoutMs: Math.min(150, answerTimeout) });
       if (disposition.state === "accepted") onProgress({ state: "accepted", target: session.id, delivery: "accepted", messageId });
       const reply = await readBeforeDeadline(signal => waitForClaudeReply(current, requestId, {
-        homeDirectory: this.#home, since, start, fromSocket: endpoint.socketPath, signal,
+        configDirectory: this.#configDirectory, since, start, fromSocket: endpoint.socketPath, signal,
         socketReply: endpoint.waitForReply(current.socketPath, messageId, { timeoutMs: Math.max(1, replyDeadline - this.#now()), requestId }),
       }), {
         deadline: replyDeadline, now: this.#now, error: completionError,
@@ -306,7 +308,7 @@ export class ClaudeProvider {
 
   async result(record) {
     if (record.kind === "send") {
-      const receipt = await readBeforeDeadline(signal => readClaudeReceipt(record, { homeDirectory: this.#home, signal }), {
+      const receipt = await readBeforeDeadline(signal => readClaudeReceipt(record, { configDirectory: this.#configDirectory, signal }), {
         deadline: this.#now() + 10_000, now: this.#now,
         error: Object.assign(new Error("Claude receipt lookup timed out"), { code: "RESULT_TIMEOUT" }),
       });
@@ -318,7 +320,7 @@ export class ClaudeProvider {
     // After the ephemeral reply socket closes, read only an explicitly tagged
     // answer in the target's native transcript; never guess from its last reply.
     const reply = record.reply ?? await readClaudeReply(record.session, record.requestId, {
-      homeDirectory: this.#home, since: record.createdAt, fromSocket: record.fromSocket,
+      configDirectory: this.#configDirectory, since: record.createdAt, fromSocket: record.fromSocket,
     });
     if (reply) return { state: "replied", reply };
     const continuedTo = await this.#continuation(record);
@@ -326,7 +328,7 @@ export class ClaudeProvider {
   }
 
   async #continuation(record) {
-    const next = await readBeforeDeadline(signal => readClaudeContinuation(record.session, { homeDirectory: this.#home, since: record.createdAt, signal }), {
+    const next = await readBeforeDeadline(signal => readClaudeContinuation(record.session, { configDirectory: this.#configDirectory, since: record.createdAt, signal }), {
       deadline: this.#now() + 10_000, now: this.#now,
       error: Object.assign(new Error("Claude continuation lookup timed out"), { code: "RESULT_TIMEOUT" }),
     });

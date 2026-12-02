@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { resolveClaudeConfigDirectory } from "./claude-paths.mjs";
 import { claudeInteractivePid, claudeInteractiveRegistryMatches, retainedClaudeViewMatches } from "./claude-view.mjs";
 import { ClaudeTitleSync } from "../claude-title-sync.mjs";
 import { defaultClaudeAliasPath } from "../session-alias-catalog.mjs";
@@ -26,7 +27,7 @@ export class ClaudeInteractive {
   constructor({ run = (args, options) => exec("tmux", args, { ...options, encoding: "utf8", timeout: 5000 }), nativeRun = (args, options) => exec("claude", args, { ...options, encoding: "utf8", timeout: 5000, maxBuffer: 4 * 1024 * 1024 }), env = process.env } = {}) {
     this.run = run;
     this.nativeRun = nativeRun;
-    this.env = env;
+    this.env = env.CLAUDE_CONFIG_DIR ? { ...env, CLAUDE_CONFIG_DIR: resolveClaudeConfigDirectory(undefined, env) } : env;
     this.prefix = env.TMUX ? [] : ["-L", `waga-${typeof process.getuid === "function" ? process.getuid() : "user"}`, "-f", "/dev/null"];
   }
 
@@ -123,7 +124,7 @@ export class ClaudeInteractive {
       throw error;
     }
     await this.run([...this.prefix, "respawn-window", "-k", "-t", retained, "-c", current.cwd,
-      "-e", `PATH=${this.env.PATH}`,
+      "-e", `PATH=${this.env.PATH}`, "-e", `CLAUDE_CONFIG_DIR=${this.env.CLAUDE_CONFIG_DIR ?? ""}`,
       "-e", `WAGA_CLAUDE_LAUNCH=${JSON.stringify(args)}`, "-e", "WAGA_CLAUDE_RESUME=1",
       process.execPath, host, "claude", session.id, "--", "claude",
       ";", "set-window-option", "-t", retained, "remain-on-exit", "off"], { env: this.env });
@@ -193,7 +194,7 @@ export class ClaudeInteractive {
     // tmux executes multiple command arguments directly. The prompt is passed in
     // a per-pane environment value, never interpolated into a shell command.
     try { await this.run([...this.prefix, "new-session", "-d", "-s", retained, "-x", "120", "-y", "40", "-c", cwd,
-      "-e", `PATH=${this.env.PATH}`,
+      "-e", `PATH=${this.env.PATH}`, "-e", `CLAUDE_CONFIG_DIR=${this.env.CLAUDE_CONFIG_DIR ?? ""}`,
       "-e", "WAGA_WAIT_FOR_VISIBLE=0",
       ...(!this.env.TMUX || this.env.WAGA_TMUX_MODE === "isolated" ? ["-e", "CLAUDE_CODE_TMUX_TRUECOLOR=1"] : []),
       "-e", `WAGA_CLAUDE_LAUNCH=${JSON.stringify(args)}`,

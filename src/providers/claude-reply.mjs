@@ -1,16 +1,11 @@
 import fs from "node:fs";
-import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseClaudeFrame } from "./claude-peer.mjs";
-
-function replyFile(session, homeDirectory) {
-  if (!/^[0-9a-f-]{36}$/i.test(session.sessionId) || !path.isAbsolute(session.cwd ?? "")) return null;
-  return path.join(homeDirectory, ".claude", "projects", session.cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${session.sessionId}.jsonl`);
-}
+import { claudeTranscriptPath, resolveClaudeConfigDirectory } from "./claude-paths.mjs";
 
 // Snapshot before submission: live recovery scans only bytes appended for this request.
-export async function claudeReplyOffset(session, homeDirectory) {
-  const file = replyFile(session, homeDirectory);
+export async function claudeReplyOffset(session, configDirectory) {
+  const file = claudeTranscriptPath(session, configDirectory);
   if (!file) return null;
   try { return (await fs.promises.stat(file)).size; }
   catch (error) { return error.code === "ENOENT" ? 0 : null; }
@@ -42,9 +37,9 @@ export async function waitForClaudeReply(session, requestId, { socketReply, sign
 
 // The native JSONL assistant text / SendMessage shapes were observed in Keeper
 // on 2026-09-10. Only an explicit request tag from the exact session is accepted.
-export async function readClaudeReply(session, requestId, { homeDirectory, since, fromSocket, start = 0, signal, includeToolReplies = true } = {}) {
+export async function readClaudeReply(session, requestId, { homeDirectory, configDirectory, since, fromSocket, start = 0, signal, includeToolReplies = true } = {}) {
   const marker = `[WAGA REPLY ${requestId}]`;
-  return readClaudeLog(session, { homeDirectory, since, start, signal }, row => {
+  return readClaudeLog(session, { homeDirectory, configDirectory, since, start, signal }, row => {
     if (row.type !== "assistant" || row.isMeta) return null;
     for (const block of Array.isArray(row.message?.content) ? row.message.content : []) {
       let text = block.type === "text" ? block.text : null;
@@ -75,16 +70,16 @@ export async function readClaudeReceipt(record, options) {
 
 // Native `continued-in` record shape was measured in Keeper on 2026-10-23. Only the
 // exact session's own record is read; the successor's log is never opened.
-export async function readClaudeContinuation(session, { homeDirectory, since, start = 0, signal } = {}) {
-  return readClaudeLog(session, { homeDirectory, since, start, signal }, row => {
+export async function readClaudeContinuation(session, { homeDirectory, configDirectory, since, start = 0, signal } = {}) {
+  return readClaudeLog(session, { homeDirectory, configDirectory, since, start, signal }, row => {
     const next = row.continuedInSessionId;
     return row.type === "continued-in" && typeof next === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(next)
       && next.toLowerCase() !== session.sessionId.toLowerCase() ? next : null;
   });
 }
 
-async function readClaudeLog(session, { homeDirectory, since, start = 0, signal }, visit) {
-  const file = replyFile(session, homeDirectory);
+async function readClaudeLog(session, { homeDirectory, configDirectory = resolveClaudeConfigDirectory(homeDirectory), since, start = 0, signal }, visit) {
+  const file = claudeTranscriptPath(session, configDirectory);
   if (!file) return null;
   let buffer = "", dropping = false;
   const stream = fs.createReadStream(file, { encoding: "utf8", highWaterMark: 64 * 1024, start, signal });

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { resolveClaudeConfigDirectory } from "./claude-paths.mjs";
 
 const PROTOCOL_VERSION = 1;
 
@@ -85,7 +86,7 @@ function assertTargetSocket(targetSocket, directory) {
 }
 
 export class ClaudePeerEndpoint {
-  #home;
+  #configDirectory;
   #name;
   #cwd;
   #server = null;
@@ -98,8 +99,8 @@ export class ClaudePeerEndpoint {
   #connections = new Set();
   #exitCleanup;
 
-  constructor({ homeDirectory = os.homedir(), name = `waga-${process.pid}`, cwd = process.cwd() } = {}) {
-    this.#home = homeDirectory;
+  constructor({ homeDirectory = os.homedir(), configDirectory = resolveClaudeConfigDirectory(homeDirectory), name = `waga-${process.pid}`, cwd = process.cwd() } = {}) {
+    this.#configDirectory = configDirectory;
     this.#name = name;
     this.#cwd = cwd;
     this.#exitCleanup = () => this.#removeOwnedFiles();
@@ -110,7 +111,7 @@ export class ClaudePeerEndpoint {
   async start({ socketDirectory }) {
     if (this.#server) return;
     assertPrivateDirectory(socketDirectory);
-    const sessionsDirectory = path.join(this.#home, ".claude", "sessions");
+    const sessionsDirectory = path.join(this.#configDirectory, "sessions");
     fs.mkdirSync(sessionsDirectory, { recursive: true, mode: 0o700 });
     this.#socketPath = path.join(socketDirectory, `${process.pid}.sock`);
     this.#registryPath = path.join(sessionsDirectory, `${process.pid}.json`);

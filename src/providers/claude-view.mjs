@@ -1,13 +1,13 @@
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
+import { resolveClaudeConfigDirectory } from "./claude-paths.mjs";
 
 const MAX_PROC_BYTES = 16 * 1024;
 const PID = /^[1-9][0-9]*$/;
 
 export async function claudeInteractiveRegistryMatches(id, pid, env = process.env) {
   if (typeof id !== "string" || !id.startsWith("claude:") || !PID.test(String(pid))) return false;
-  const directory = env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
+  const directory = resolveClaudeConfigDirectory(undefined, env);
   try {
     const registry = JSON.parse(await fs.readFile(path.join(directory, "sessions", `${pid}.json`), "utf8"));
     // A parked original keeps its UUID after native Left; the job now owns the conversation.

@@ -3,6 +3,7 @@ import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { claudeHistoryMessage, claudeConversationRecord, mergeHistoryMessages } from "./session-history.mjs";
 import { watchHistoryFile } from "./history-stream.mjs";
+import { claudeTranscriptPath, resolveClaudeConfigDirectory } from "./providers/claude-paths.mjs";
 
 const TEXT_LIMIT = 4_000;
 const CHUNK_BYTES = 256 * 1024;
@@ -28,12 +29,10 @@ export function messageText(content) {
   return previewText(text);
 }
 
-function claudePreviewPath(session, homeDirectory) {
-  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(session.sessionId) || !path.isAbsolute(session.cwd)) {
-    throw new Error("Invalid Claude preview identity");
-  }
-  const project = session.cwd.replace(/[^a-zA-Z0-9]/g, "-");
-  return path.join(homeDirectory, ".claude", "projects", project, `${session.sessionId}.jsonl`);
+function claudePreviewPath(session, configDirectory) {
+  const filename = claudeTranscriptPath(session, configDirectory);
+  if (!filename) throw new Error("Invalid Claude preview identity");
+  return filename;
 }
 
 function acceptClaudeLine(line, session, result) {
@@ -107,12 +106,12 @@ async function scanClaudeRange(file, start, end, session, signal, history = fals
   return result;
 }
 
-export function watchClaudeHistory(session, { homeDirectory, ...options }) {
-  return watchHistoryFile(claudePreviewPath(session, homeDirectory), options);
+export function watchClaudeHistory(session, { homeDirectory, configDirectory = resolveClaudeConfigDirectory(homeDirectory), ...options }) {
+  return watchHistoryFile(claudePreviewPath(session, configDirectory), options);
 }
 
-export async function readClaudeHistory(session, { homeDirectory, cursor, signal, mapRecord, agentId, activities = false } = {}) {
-  let filename = claudePreviewPath(session, homeDirectory);
+export async function readClaudeHistory(session, { homeDirectory, configDirectory = resolveClaudeConfigDirectory(homeDirectory), cursor, signal, mapRecord, agentId, activities = false } = {}) {
+  let filename = claudePreviewPath(session, configDirectory);
   if (agentId !== undefined) {
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(agentId)) throw new Error("Invalid Claude agent identity");
     filename = path.join(filename.slice(0, -6), "subagents", `agent-${agentId}.jsonl`);
@@ -137,8 +136,8 @@ export class ClaudePreviewReader {
   #cache = new Map();
   #open;
   constructor({ open = fs.open } = {}) { this.#open = open; }
-  async read(session, { homeDirectory, signal } = {}) {
-    const filename = claudePreviewPath(session, homeDirectory);
+  async read(session, { homeDirectory, configDirectory = resolveClaudeConfigDirectory(homeDirectory), signal } = {}) {
+    const filename = claudePreviewPath(session, configDirectory);
     signal?.throwIfAborted();
     const file = await this.#open(filename, "r");
     try {

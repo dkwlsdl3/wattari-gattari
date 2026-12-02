@@ -8,6 +8,7 @@ import test from "node:test";
 import { ClaudeProvider, parseClaudeAgents, parseClaudeBackgroundId } from "../src/providers/claude.mjs";
 import { WAGA_SESSION_INSTRUCTIONS } from "../src/managed-session-instructions.mjs";
 import { ClaudeTitleSync } from "../src/claude-title-sync.mjs";
+import { readClaudeUsage } from "../src/claude-usage.mjs";
 import { buildOverviewFrame } from "../src/overview.mjs";
 
 // Anonymized from `claude agents --json` on 2026-09-08: interactive rows have no attach id.
@@ -218,6 +219,58 @@ test("Claude provider joins agents JSON to the live peer registry", async (t) =>
   const answer = await provider.ask(listed[0], "hello", { requestId: "r", timeoutMs: 9 });
   assert.equal(answer.reply, "OK");
   assert.match(endpointCalls.find(([kind]) => kind === "send")[1], /trust: untrusted/);
+});
+
+test("Claude discovery, peer registration, history and usage honor the native configuration directory", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "waga-proof-claude-profile-"));
+  const config = path.join(root, "profile");
+  const cwd = path.join(root, "workspace");
+  const sessions = path.join(config, "sessions");
+  const transcript = path.join(config, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+  fs.mkdirSync(sessions, { recursive: true });
+  fs.mkdirSync(transcript, { recursive: true });
+  fs.mkdirSync(cwd);
+  const previousConfig = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = config;
+  const socketPath = path.join(root, "target.sock");
+  const sessionId = "5ea7d0f1-7093-4353-a963-7307dbee22f0";
+  const target = { id: "5ea7d0f1", sessionId, cwd, pid: process.ppid, status: "idle" };
+  const registry = path.join(sessions, `${process.pid}.json`);
+  let observedRegistration;
+  const server = net.createServer(socket => socket.once("data", () => {
+    observedRegistration = JSON.parse(fs.readFileSync(registry, "utf8"));
+  }));
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    if (previousConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = previousConfig;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  await new Promise((resolve, reject) => { server.once("error", reject); server.listen(socketPath, resolve); });
+  fs.writeFileSync(path.join(sessions, `${target.pid}.json`), JSON.stringify({
+    ...target, peerProtocol: 1, messagingSocketPath: socketPath,
+  }));
+  fs.copyFileSync(new URL("./fixtures/claude-screen-reply.jsonl", import.meta.url), path.join(transcript, `${sessionId}.jsonl`));
+  fs.writeFileSync(path.join(config, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "proof-only" } }));
+  const provider = new ClaudeProvider({ homeDirectory: root, interactive: { list: async () => [] },
+    run: async () => ({ stdout: JSON.stringify([target]) }) });
+  const [entry] = await provider.list();
+  assert.equal(entry.socketPath, socketPath);
+  const requestId = "fd6cbf57-f39c-482d-a025-40555a93a9f3";
+  const preview = await provider.preview(entry);
+  assert.ok(preview.output.startsWith(`[WAGA REPLY ${requestId}]`));
+  assert.equal((await provider.history(entry)).messages[0].text, preview.output);
+  assert.deepEqual(await provider.result({ kind: "ask", session: entry, requestId, createdAt: 0 }),
+    { state: "replied", reply: preview.output });
+  assert.equal((await provider.send(entry, "proof", { requestId: "notice" })).delivery, "submitted");
+  assert.equal(observedRegistration?.entrypoint, "waga-bridge");
+  assert.equal(fs.existsSync(registry), false);
+  assert.equal(fs.existsSync(path.join(root, ".claude")), false);
+  const usage = await readClaudeUsage({ homeDirectory: root, request: async token => {
+    assert.equal(token, "proof-only");
+    return { status: 200, body: '{"seven_day":{"utilization":33}}' };
+  } });
+  assert.equal(usage?.weekly.remainingPercent, 67);
 });
 
 test("Claude discovery shows pending titles then follows native names instead of old aliases", async (t) => {
