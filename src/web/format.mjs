@@ -1,5 +1,6 @@
 import MarkdownIt from "/markdown-it.mjs";
 import hljs from "/highlight.mjs";
+import { previewType } from "./preview-types.mjs";
 
 function highlight(source, language) {
   return language && source.length <= 12_000 && hljs.getLanguage(language)
@@ -8,27 +9,38 @@ function highlight(source, language) {
 }
 
 const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true, highlight });
-function localImagePath(value) {
+function localFileLink(value) {
   if (!value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return null;
   const url = URL.parse(value, "file:///");
-  if (!url || url.host || url.search || url.hash || !/\.(png|jpe?g|webp)$/i.test(url.pathname)) return null;
-  try { return decodeURIComponent(url.pathname); } catch { return null; }
+  if (!url || url.host || url.search || url.hash) return null;
+  // Terminal file links append a source line to the Markdown destination.
+  const reference = /^(?<file>.*?)(?::(?<line>[1-9][0-9]*))?$/.exec(url.pathname)?.groups;
+  if (!reference) return null;
+  try {
+    const path = decodeURIComponent(reference.file);
+    const type = previewType(path);
+    if (type) return { path, kind: type.startsWith("image/") ? "image" : "text", line: reference.line };
+  } catch { /* invalid percent encoding */ }
+  return null;
 }
 markdown.validateLink = value => {
   const url = URL.parse(value);
-  return url?.protocol === "https:" || url?.protocol === "http:" || Boolean(localImagePath(value));
+  return url?.protocol === "https:" || url?.protocol === "http:" || Boolean(localFileLink(value));
 };
 markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
-markdown.renderer.rules.link_open = (tokens, index, options, { localImages }, renderer) => {
+markdown.renderer.rules.link_open = (tokens, index, options, { sessionId }, renderer) => {
   const token = tokens[index];
-  const path = localImagePath(token.attrGet("href"));
-  if (path) {
-    if (!localImages) {
+  const file = localFileLink(token.attrGet("href"));
+  if (file) {
+    if (!sessionId) {
       token.attrs = token.attrs.filter(([name]) => name !== "href");
       return renderer.renderToken(tokens, index, options);
     }
-    token.attrSet("href", `/api/file-preview?${new URLSearchParams({ path })}`);
-    token.attrSet("data-image-preview", "");
+    const params = new URLSearchParams({ path: file.path });
+    if (file.kind === "text") params.set("session", sessionId);
+    token.attrSet("href", `/api/file-preview?${params}`);
+    token.attrSet("data-file-preview", file.kind);
+    if (file.line && file.kind === "text") token.attrSet("data-preview-line", file.line);
     token.attrSet("aria-haspopup", "dialog");
   }
   token.attrSet("target", "_blank");
@@ -36,8 +48,8 @@ markdown.renderer.rules.link_open = (tokens, index, options, { localImages }, re
   return renderer.renderToken(tokens, index, options);
 };
 
-export function formatMarkdown(text, localImages = false) {
-  return markdown.render(text, { localImages });
+export function formatMarkdown(text, sessionId) {
+  return markdown.render(text, { sessionId });
 }
 
 export function formatCommand(text) {

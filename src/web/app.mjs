@@ -465,7 +465,7 @@ function renderConversation() {
   previewIdentity = identity; previewKey = key;
   if (changed) transcript.replaceChildren();
   const existing = new Map([...transcript.children].map(node => [node.dataset.messageId, node]));
-  const formatAssistant = selected?.hostId ? formatMarkdown : text => formatMarkdown(text, true);
+  const formatAssistant = text => formatMarkdown(text, selected?.hostId ? undefined : selected?.id);
   const ordered = [];
   if (history?.nextCursor) {
     const older = existing.get("older") || el("button", undefined, "older-messages");
@@ -748,16 +748,51 @@ new ResizeObserver(() => {
   $("#latest-messages").style.bottom = `${Math.max(0, detail.bottom - messages.bottom) + 14}px`;
 }).observe($("#messages"));
 $("#latest-messages").onclick = () => { $("#messages").scrollTop = $("#messages").scrollHeight; $("#latest-messages").hidden = true; };
-const imagePreview = $("#image-preview"), previewImage = $("#preview-image"), previewStatus = $("#preview-image-status");
-$("#transcript").addEventListener("click", event => {
-  const link = event.target.closest("a[data-image-preview]");
+const filePreview = $("#file-preview"), previewImage = $("#preview-image"), previewText = $("#preview-text"), previewStatus = $("#preview-file-status");
+let previewRequest;
+$("#transcript").addEventListener("click", async event => {
+  const link = event.target.closest("a[data-file-preview]");
   if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  previewImage.alt = link.textContent.trim();
+  const image = link.dataset.filePreview === "image";
+  $("#file-preview-heading").textContent = image ? "이미지 미리보기" : "파일 미리보기";
+  $("#preview-file-name").textContent = link.textContent.trim();
   previewImage.hidden = true;
-  previewStatus.textContent = "이미지 불러오는 중…";
-  imagePreview.showModal();
-  previewImage.src = link.href;
+  previewText.hidden = true;
+  previewStatus.textContent = "파일 불러오는 중…";
+  filePreview.showModal();
+  if (image) {
+    previewImage.alt = link.textContent.trim();
+    previewImage.src = link.href;
+    return;
+  }
+  const controller = new AbortController();
+  previewRequest = controller;
+  try {
+    const response = await fetch(link.href, { signal: controller.signal });
+    if (!response.ok) throw new Error(`미리보기를 열 수 없습니다 (${response.status}).`);
+    const text = await response.text();
+    if (controller.signal.aborted) return;
+    const line = Number(link.dataset.previewLine);
+    const lines = Number.isSafeInteger(line) && line > 0 ? text.split("\n") : [];
+    previewText.textContent = text;
+    previewText.hidden = false;
+    previewStatus.textContent = "";
+    if (lines.length >= line) {
+      const target = el("mark", lines[line - 1]);
+      target.dataset.line = String(line);
+      previewText.replaceChildren(
+        line > 1 ? lines.slice(0, line - 1).join("\n") + "\n" : "",
+        target,
+        line < lines.length ? "\n" + lines.slice(line).join("\n") : "",
+      );
+      target.scrollIntoView({ block: "center", inline: "nearest" });
+    } else if (lines.length) previewStatus.textContent = `${line}번째 줄을 찾을 수 없습니다.`;
+  } catch (error) {
+    if (!controller.signal.aborted) previewStatus.textContent = error.message;
+  } finally {
+    if (previewRequest === controller) previewRequest = undefined;
+  }
 });
 previewImage.addEventListener("load", () => {
   previewImage.hidden = false;
@@ -766,7 +801,11 @@ previewImage.addEventListener("load", () => {
 previewImage.addEventListener("error", () => {
   previewStatus.textContent = "미리 볼 수 있는 이미지를 찾을 수 없습니다.";
 });
-imagePreview.addEventListener("close", () => previewImage.removeAttribute("src"));
+filePreview.addEventListener("close", () => {
+  previewRequest?.abort();
+  previewImage.removeAttribute("src");
+  previewText.replaceChildren();
+});
 
 function attachmentTarget() {
   const selected = localSession();

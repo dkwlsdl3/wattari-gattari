@@ -178,6 +178,42 @@ test("attachment and registered raster previews return exact bytes through authe
   assert.equal(workStore.list(id).length, 1);
 });
 
+test("text previews read tracked project files and explicitly registered local files", async t => {
+  const { execFileSync } = await import("node:child_process");
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "waga-proof-text-preview-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const cwd = path.join(root, "checkout");
+  await fs.mkdir(cwd);
+  const git = args => execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" });
+  const script = path.join(cwd, "sample.sh"), scratch = path.join(cwd, "scratch.json");
+  const report = path.join(root, "검토 기록.json"), alias = path.join(root, "별칭.json");
+  const code = "#!/bin/sh\nprintf '%s\\n' '<script>example</script>'\n";
+  const json = '{\n  "verdict": "PASS"\n}\n';
+  await fs.writeFile(script, code);
+  await fs.writeFile(scratch, json);
+  await fs.writeFile(report, json);
+  await fs.symlink(report, alias);
+  git(["init", "-q"]);
+  git(["add", "--", "sample.sh"]);
+  const f = await fixture(t, { discover: async () => ({ sessions: [{ ...session, cwd }], warnings: [] }) }, {
+    attachmentsDirectory: path.join(root, "attachments"),
+  });
+  const route = (file, session = id) => `/api/file-preview?${new URLSearchParams({ path: file, session })}`;
+  assert.equal((await f.request(route(script))).status, 401);
+  assert.equal((await f.get(route(script, "codex:missing"))).status, 404);
+  assert.equal((await f.get(route(scratch))).status, 404);
+  assert.equal((await f.get(route(report))).status, 404);
+  const source = await f.get(route(script));
+  assert.equal(source.headers.get("content-type"), "text/plain; charset=utf-8");
+  assert.equal(await source.text(), code);
+
+  await fs.writeFile(path.join(root, "web-preview-files.json"), JSON.stringify([report, alias]));
+  const registered = await f.get(route(report));
+  assert.equal(registered.status, 200);
+  assert.equal(await registered.text(), json);
+  assert.equal((await f.get(route(alias))).status, 404);
+});
+
 test("web requires local authentication and same-origin JSON for mutations", async t => {
   let submitted = 0;
   const f = await fixture(t, { ask: async () => { submitted++; return { reply: "ok" }; } });

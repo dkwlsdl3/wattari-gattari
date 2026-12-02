@@ -25,6 +25,7 @@ import { claudeConversationRecord, codexConversationItem, isCodexAnswerPhase } f
 import { WagaSettingsStore } from "./waga-settings.mjs";
 import { WebAppearanceStore } from "./web-appearance-store.mjs";
 import { spanChanges } from "./web/executions.mjs";
+import { previewType } from "./web/preview-types.mjs";
 import { GlobalDock } from "./global-dock.mjs";
 import { loadHosts, queryHost, queryHostHistory, remoteCommand } from "./global-hosts.mjs";
 
@@ -34,6 +35,7 @@ const ASSETS = new Map([
   ["/image-editor.mjs", ["image-editor.mjs", "text/javascript; charset=utf-8"]],
   ["/conversation.mjs", ["conversation.mjs", "text/javascript; charset=utf-8"]],
   ["/format.mjs", ["format.mjs", "text/javascript; charset=utf-8"]],
+  ["/preview-types.mjs", ["preview-types.mjs", "text/javascript; charset=utf-8"]],
   ["/theme.mjs", ["theme.mjs", "text/javascript; charset=utf-8"]],
   ["/fonts.mjs", ["fonts.mjs", "text/javascript; charset=utf-8"]],
   ["/settings.mjs", ["settings.mjs", "text/javascript; charset=utf-8"]],
@@ -75,8 +77,8 @@ async function body(request, limit = 64 * 1024) {
 }
 
 const ATTACHMENT_LIMIT = 20 * 1024 * 1024;
-const ATTACHMENT_IMAGE_TYPES = new Map([[".png", "image/png"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".webp", "image/webp"]]);
-const attachmentImageType = filename => ATTACHMENT_IMAGE_TYPES.get(path.extname(filename).toLowerCase());
+const TEXT_PREVIEW_LIMIT = 512 * 1024;
+const isImage = filename => previewType(filename)?.startsWith("image/") === true;
 const uploadId = /^upload-[a-zA-Z0-9]{6}$/;
 const imagePreview = id => `/api/attachment-images/${id}`;
 
@@ -87,7 +89,7 @@ async function attachmentImageFile(directory, id) {
     const entries = await fs.readdir(upload, { withFileTypes: true });
     const file = entries[0];
     if (entries.length !== 1 || !file.isFile()) return null;
-    return attachmentImageType(file.name) ? path.join(upload, file.name) : null;
+    return isImage(file.name) ? path.join(upload, file.name) : null;
   } catch (error) {
     if (["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) return null;
     throw error;
@@ -129,33 +131,56 @@ async function reviewArtifacts(directory, rows, spans, session, works) {
   return artifacts;
 }
 
-const imageNotFound = () => fail(404, "미리 볼 수 있는 이미지를 찾을 수 없습니다.");
+const previewNotFound = () => fail(404, "미리 볼 수 있는 파일을 찾을 수 없습니다.");
 
-async function readRasterImage(file, registered = false) {
+async function readPreviewFile(file, { canonical }) {
   try {
-    const type = file && attachmentImageType(file);
-    if (!type) throw imageNotFound();
+    const type = file && previewType(file);
+    if (!type) throw previewNotFound();
+    const limit = type.startsWith("image/") ? ATTACHMENT_LIMIT : TEXT_PREVIEW_LIMIT;
     const handle = await fs.open(file, fsFlags.O_RDONLY | fsFlags.O_NOFOLLOW | fsFlags.O_NONBLOCK);
     try {
       const info = await handle.stat();
-      if (!info.isFile() || info.size > ATTACHMENT_LIMIT) throw imageNotFound();
-      // Check the opened file to reject symlinks in any component of an exported path.
-      if (registered && await fs.realpath(`/proc/self/fd/${handle.fd}`) !== file) throw imageNotFound();
-      return { type, data: await handle.readFile() };
+      if (!info.isFile() || info.size > limit) throw previewNotFound();
+      // Read the verified descriptor and cap the range even when a log grows after stat.
+      if (canonical && await fs.realpath(`/proc/self/fd/${handle.fd}`) !== file) throw previewNotFound();
+      const pieces = [];
+      for await (const piece of handle.createReadStream({ start: 0, end: limit, autoClose: false })) pieces.push(piece);
+      const data = Buffer.concat(pieces);
+      if (data.length > limit) throw previewNotFound();
+      return { type, data };
     } finally { await handle.close(); }
   } catch (error) {
-    if (["ENOENT", "ENOTDIR", "ELOOP", "EACCES"].includes(error.code)) throw imageNotFound();
+    if (["ENOENT", "ENOTDIR", "ELOOP", "EACCES"].includes(error.code)) throw previewNotFound();
     throw error;
   }
 }
 
 async function registeredPreview(filename, directory) {
-  if (!filename || !path.isAbsolute(filename) || !attachmentImageType(filename)) return null;
+  const root = path.dirname(directory);
+  const registries = isImage(filename) ? ["web-preview-images.json", "web-preview-files.json"] : ["web-preview-files.json"];
+  for (const registry of registries) {
+    try {
+      const entries = JSON.parse(await fs.readFile(path.join(root, registry), "utf8"));
+      if (Array.isArray(entries) && entries.includes(filename)) return true;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  return false;
+}
+
+async function trackedTextFile(filename, session) {
+  const workspace = workspaceOf(session);
+  const relative = path.relative(workspace, filename);
+  if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return false;
   try {
-    const entries = JSON.parse(await fs.readFile(path.join(path.dirname(directory), "web-preview-images.json"), "utf8"));
-    return Array.isArray(entries) && entries.includes(filename) ? filename : null;
+    const { stdout } = await promisify(execFile)("git",
+      ["--literal-pathspecs", "-C", workspace, "ls-files", "-z", "--", relative],
+      { timeout: 2000, maxBuffer: 64 * 1024 });
+    return stdout === `${relative}\0`;
   } catch (error) {
-    if (error.code === "ENOENT") return null;
+    if (error.code === 128 || error.code === "ENOENT") return false;
     throw error;
   }
 }
@@ -566,18 +591,21 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
         const id = decodeURIComponent(attachmentMatch[1]);
         if (!(await discover()).sessions.some(row => row.id === id)) throw fail(404, "세션을 찾을 수 없습니다.");
         const filename = await saveAttachment(request, response, attachmentRoot, url.searchParams.get("name"));
-        const preview = attachmentImageType(filename) ? imagePreview(path.basename(path.dirname(filename))) : undefined;
+        const preview = isImage(filename) ? imagePreview(path.basename(path.dirname(filename))) : undefined;
         json(response, 201, { path: filename, preview }); return;
       }
       const imageMatch = /^\/api\/attachment-images\/(upload-[a-zA-Z0-9]{6})$/.exec(url.pathname);
       if (request.method === "GET" && (imageMatch || url.pathname === "/api/file-preview")) {
-        const filename = url.searchParams.get("path");
-        const attachment = imageMatch ? await attachmentImageFile(attachmentRoot, imageMatch[1])
-          : (await resolveAttachmentImage(attachmentRoot, filename))?.path;
-        const registered = !imageMatch && !attachment ? await registeredPreview(filename, attachmentRoot) : null;
-        const image = await readRasterImage(attachment ?? registered, Boolean(registered));
-        response.writeHead(200, { "Content-Type": image.type, "Cross-Origin-Resource-Policy": "same-origin" });
-        response.end(image.data); return;
+        const filename = imageMatch ? await attachmentImageFile(attachmentRoot, imageMatch[1]) : url.searchParams.get("path");
+        if (!filename || !path.isAbsolute(filename) || !previewType(filename)) throw previewNotFound();
+        const attachment = imageMatch || await resolveAttachmentImage(attachmentRoot, filename);
+        if (!attachment && !await registeredPreview(filename, attachmentRoot)) {
+          const session = !isImage(filename) && (await discover()).sessions.find(row => row.id === url.searchParams.get("session"));
+          if (!session || !await trackedTextFile(filename, session)) throw previewNotFound();
+        }
+        const preview = await readPreviewFile(filename, { canonical: !attachment });
+        response.writeHead(200, { "Content-Type": preview.type, "Cross-Origin-Resource-Policy": "same-origin" });
+        response.end(preview.data); return;
       }
       const actionMatch = /^\/api\/sessions\/([^/]+)\/(order|rename|archive|connection|terminal)$/.exec(url.pathname);
       if (request.method === "POST" && actionMatch) {
