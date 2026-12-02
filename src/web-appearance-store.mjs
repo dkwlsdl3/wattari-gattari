@@ -5,6 +5,14 @@ import { defaultWagaSettingsPath } from "./waga-settings.mjs";
 
 const fontFields = ["bodyFamily", "bodySize", "bodySpacing", "codeFamily", "codeSize", "codeSpacing"];
 const colorFields = ["bg", "panel", "text", "muted", "accent", "success", "alert"];
+const desktopDefaults = { wallpaper: "milky-way", motion: true };
+
+function desktopAppearance(value) {
+  if (!["milky-way", "night", "plain"].includes(value?.wallpaper) || typeof value.motion !== "boolean") {
+    throw Object.assign(new Error("배경 화면 설정을 확인해 주세요."), { status: 400 });
+  }
+  return { wallpaper: value.wallpaper, motion: value.motion };
+}
 
 function appearance(value) {
   const { theme, fonts } = value ?? {};
@@ -25,6 +33,7 @@ function appearance(value) {
 export class WebAppearanceStore {
   constructor(filePath = path.join(path.dirname(defaultWagaSettingsPath()), "web-appearance.json")) {
     this.filePath = filePath;
+    this.desktopPath = path.join(path.dirname(filePath), "web-desktop-appearance.json");
   }
 
   load() {
@@ -37,17 +46,35 @@ export class WebAppearanceStore {
 
   save(value, { importLegacy = false } = {}) {
     const saved = appearance(value);
-    fs.mkdirSync(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
-    const temporary = `${this.filePath}.${randomUUID()}.tmp`;
+    return this.#publish(this.filePath, saved, importLegacy) ? saved : this.load();
+  }
+
+  loadDesktop() {
+    try { return desktopAppearance(JSON.parse(fs.readFileSync(this.desktopPath, "utf8"))); }
+    catch (error) {
+      if (error.code === "ENOENT") return { ...desktopDefaults };
+      throw new Error("Waga 배경 설정을 읽을 수 없습니다.", { cause: error });
+    }
+  }
+
+  saveDesktop(value) {
+    const saved = desktopAppearance(value);
+    this.#publish(this.desktopPath, saved);
+    return saved;
+  }
+
+  #publish(file, saved, importLegacy = false) {
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    const temporary = `${file}.${randomUUID()}.tmp`;
     try {
       fs.writeFileSync(temporary, `${JSON.stringify(saved, null, 2)}\n`, { flag: "wx", mode: 0o600 });
-      if (!importLegacy) fs.renameSync(temporary, this.filePath);
+      if (!importLegacy) fs.renameSync(temporary, file);
       else {
         // Multiple origins can try importing old browser settings at the same time.
-        try { fs.linkSync(temporary, this.filePath); }
-        catch (error) { if (error.code !== "EEXIST") throw error; return this.load(); }
+        try { fs.linkSync(temporary, file); }
+        catch (error) { if (error.code !== "EEXIST") throw error; return false; }
       }
-      return saved;
+      return true;
     } finally {
       if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
     }

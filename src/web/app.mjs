@@ -6,7 +6,16 @@ import { initHistoryStream, mergeLatestHistory } from "./history-stream.mjs";
 import { formatCommand, formatMarkdown, formatToolOutput } from "./format.mjs";
 import { initSettings } from "./settings.mjs";
 import { initImageEditor } from "./image-editor.mjs";
+import { api } from "./api.mjs";
 const $ = selector => document.querySelector(selector);
+const embedded = location.pathname === "/pane" && window.parent !== window;
+const paneSession = embedded ? new URLSearchParams(location.search).get("session") : null;
+const creationPane = embedded && paneSession === null;
+let paneActive = !embedded, paneCreated = false;
+if (embedded) document.body.classList.add("window-pane");
+function notifyDesktop(type, detail) {
+  if (embedded) window.parent.postMessage({ type, detail }, location.origin);
+}
 const nativeStates = { "needs-input": "입력 대기", error: "오류", working: "작업 중", idle: "대기 중", done: "완료", unavailable: "연결 불가" };
 const sessionViewKey = "waga:session-view";
 const seenAttentionKey = "waga:seen-attention";
@@ -14,7 +23,7 @@ let sessions = [], refreshing = false, ready = false;
 let remoteHosts = [], hostView = "", refreshingHosts = false;
 let createOperationId = "";
 let sending = false, activityTimer, streamWarning = "";
-let directSessionId = "", composerRecipient = "", previewKey = "", previewIdentity = "", warning = "";
+let directSessionId = paneSession ?? "", composerRecipient = "", previewKey = "", previewIdentity = "", warning = "";
 let browserStorage; try { browserStorage = localStorage; } catch {}
 const histories = new Map(), drafts = new DraftStore(browserStorage);
 const operations = new Map();
@@ -31,15 +40,15 @@ let composerFiles = [];
 const pendingImages = new Map();
 const editableImageTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
 try {
-  directSessionId = browserStorage.getItem("waga:selected-session") || "";
+  if (!embedded) directSessionId = browserStorage.getItem("waga:selected-session") || "";
   if (directSessionId.includes("/")) hostView = "*";
   if (browserStorage.getItem(sessionViewKey) === "status") sessionView = "status";
   for (const [id, messageId] of JSON.parse(browserStorage.getItem(seenAttentionKey) || "[]")) seenAttention.set(id, messageId);
 } catch {}
 function openControls() {
   const id = localSession()?.id;
-  historyStream.sync(document.hidden ? null : localSession());
-  if (!id) return;
+  historyStream.sync(document.hidden || !paneActive ? null : localSession());
+  if (!id || !paneActive) return;
   void controls.observe().catch(error => { if (session()?.id === id) notice(error.message); });
 }
 function visibleSessions() {
@@ -251,10 +260,6 @@ function renderFormatted(node, text, format) {
   formattedText.set(node, text);
 }
 function notice(message = "") { $("#notice").textContent = message; $("#notice").hidden = !message; }
-async function api(route, value) {
-  const response = await fetch(`/api/${route}`, value === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) });
-  const result = await response.json(); if (!response.ok) throw Object.assign(new Error(result.error?.message ?? `요청 실패 (${response.status})`), { status: response.status }); return result;
-}
 function render() { renderSidebar(); renderDetail(); }
 function updateConversationEnd(update) {
   const messages = $("#messages");
@@ -610,7 +615,7 @@ async function refreshHosts() {
 }
 async function refresh() {
   if (!ready || refreshing) return; refreshing = true;
-  void refreshHosts();
+  if (!embedded || hostView) void refreshHosts();
   try {
     const version = orderVersion, discovery = await api("sessions");
     if (version === orderVersion && !moving) sessions = discovery.sessions;
@@ -633,7 +638,7 @@ async function refresh() {
         notice(error.message); continue;
       }
       if (job.storageError) notice(job.storageError);
-      if (job.finished && job.target && key === activeKey()) {
+      if (job.finished && job.target && key === activeKey() && !creationPane) {
         if (job.result?.session && !sessions.some(row => row.id === job.target)) sessions.push(job.result.session);
         directSessionId = job.target;
         try { browserStorage.setItem("waga:selected-session", directSessionId); } catch {}
@@ -642,7 +647,13 @@ async function refresh() {
         $("#create-error").textContent = job.error?.message ?? (job.finished ? "" : "세션 생성 중…");
         if (job.finished) {
           createOperationId = ""; setCreateBusy(false);
-          if (!job.error) { $("#create-dialog").close(); $("#create-message").value = ""; }
+          if (!job.error) {
+            if (creationPane && job.target) {
+              paneCreated = true;
+              notifyDesktop("waga:session-created", { id: job.target });
+            }
+            $("#create-dialog").close(); $("#create-message").value = "";
+          }
         }
       }
       if (job.finished) { operations.delete(key); if (job.error) notice(job.error.message); }
@@ -655,7 +666,7 @@ async function refresh() {
       for (const workspace of workspaces) { const option = el("option", workspace); option.value = workspace; projectPicker.append(option); }
       projectPicker.value = workspaces.includes(previousWorkspace) ? previousWorkspace : discovery.cwd;
     }
-    if (!directSessionId && !hostView && sessions.length) {
+    if (!embedded && !directSessionId && !hostView && sessions.length) {
       directSessionId = sessions[0].id;
       try { browserStorage.setItem("waga:selected-session", directSessionId); } catch {}
     }
@@ -859,7 +870,10 @@ $("#query-form").addEventListener("submit", async event => {
       renderAttachmentList();
     }
   } catch (error) { notice(error.message); }
-  finally { sending = false; renderDetail(); }
+  finally {
+    sending = false; renderDetail();
+    if (embedded && !paneActive) controls.disconnect();
+  }
 });
 $("#new-session").addEventListener("click", () => {
   $("#create-workspace").value = localSession()?.workspace ?? $("#create-workspace").value;
@@ -888,11 +902,12 @@ $("#close-review").onclick = () => { closeReview(); $("#open-review").focus(); }
 async function start() {
   try {
     const token = location.hash.slice(1);
-    history.replaceState(null, "", location.pathname);
+    history.replaceState(null, "", `${location.pathname}${location.search}`);
     if (token) await api("auth", { token });
     void loadSettings();
     ready = true;
     await refresh();
+    if (creationPane) $("#new-session").click();
     if (session()) openControls();
   }
   catch (error) { notice(error.message); $("#connection").textContent = "접속 링크 필요"; }
@@ -900,14 +915,35 @@ async function start() {
 document.addEventListener("visibilitychange", () => { if (!document.hidden) void refresh(); });
 setInterval(() => { if (!document.hidden) void refresh(); }, 5000);
 setInterval(() => {
-  if (!ready || document.hidden) return;
+  if (!ready || document.hidden || !paneActive) return;
   renderSessionStatus();
   if (!historyStream.live()) void loadHistory();
 }, 1000);
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) { historyStream.sync(null); controls.disconnect(); }
+  if (document.hidden) { historyStream.sync(null); if (!sending) controls.disconnect(); }
   else if (session()) openControls();
 });
+if (embedded) {
+  document.addEventListener("pointerdown", () => notifyDesktop("waga:window-focus"), { passive: true });
+  document.addEventListener("keydown", event => {
+    if (event.defaultPrevented || event.isComposing || event.repeat || !event.altKey || event.ctrlKey || event.metaKey
+      || document.querySelector("dialog[open]") || event.target.closest?.("#native-fallback")) return;
+    const shortcut = !event.shiftKey && ["KeyN", "KeyW", "KeyS"].includes(event.code)
+      || event.shiftKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.code);
+    if (!shortcut) return;
+    event.preventDefault();
+    notifyDesktop("waga:window-shortcut", { code: event.code, shiftKey: event.shiftKey });
+  });
+  window.addEventListener("message", event => {
+    if (event.origin !== location.origin || event.source !== window.parent || event.data?.type !== "waga:window-active") return;
+    paneActive = event.data.active === true;
+    if (paneActive) openControls();
+    else { historyStream.sync(null); if (!sending) controls.disconnect(); }
+  });
+  if (creationPane) $("#create-dialog").addEventListener("close", () => {
+    if (!paneCreated && !createOperationId) notifyDesktop("waga:close-creator");
+  });
+}
 window.addEventListener("pagehide", () => { historyStream.close(); controls.disconnect(); });
 const loadSettings = initSettings(browserStorage, {
   api,

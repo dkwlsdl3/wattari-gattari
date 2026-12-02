@@ -29,6 +29,7 @@ pre{font-size:var(--code-size,12px);line-height:1.7;white-space:pre-wrap;overflo
 [hidden]{display:none!important}
 header{display:flex;align-items:center;gap:16px;min-height:58px;padding:10px 24px;border-bottom:1px solid var(--line);flex-shrink:0;background:var(--panel)}
 .brand{color:inherit;text-decoration:none;font-size:23px;font-weight:650;letter-spacing:-1px;margin-right:12px}
+#open-desktop{color:var(--accent);font-size:12px;white-space:nowrap;text-decoration:none}
 #connection{margin-left:auto;font-size:11px;color:var(--muted);white-space:nowrap}#refresh,#open-settings{padding:6px 10px;background:transparent}#toggle-sessions,#close-sessions{display:none}
 #provider-usage{display:flex;flex-wrap:wrap;gap:4px 22px;font-size:12px;color:var(--muted);min-width:0}
 .provider-label{display:inline-block;width:fit-content;max-width:100%;padding:0 4px;border-radius:4px;background:#252938}
@@ -75,6 +76,16 @@ main:has(#review-panel:not([hidden])){grid-template-columns:minmax(245px,1fr) mi
 .review-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:16px;border-bottom:1px solid var(--line)}
 .review-heading h2{font-size:15px;margin:0}
 #review-items{padding:12px 16px;overflow:auto;overscroll-behavior:contain}
+.window-pane>header,.window-pane #session-sidebar{display:none}
+.window-pane main{position:relative;display:flex}
+.window-pane .session-content{flex:1;width:100%}
+.window-pane .session-heading{justify-content:flex-end;padding:9px 12px 4px;gap:6px;flex-wrap:wrap}
+.window-pane .session-heading>div:first-child{display:none}
+.window-pane .session-actions{max-width:100%;flex-wrap:wrap}
+.window-pane #review-panel{position:absolute;right:0;top:0;bottom:0;width:min(360px,100%);z-index:4}
+.window-pane .messages{padding:12px}
+.window-pane #query-form{padding:10px 12px}
+.window-pane #notice{padding:8px 12px}
 .review-card{margin:0 0 14px;padding:0 0 14px;border-bottom:1px solid var(--line)}
 .review-card h3{overflow-wrap:anywhere;margin:5px 0 8px}
 .review-card img{display:block;max-width:100%;max-height:320px;object-fit:contain;margin:0 0 8px;border-radius:5px}

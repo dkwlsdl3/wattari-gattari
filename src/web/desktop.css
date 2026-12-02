@@ -1,0 +1,71 @@
+:root{
+  --desk-fg:#edf1fa;--desk-muted:#a9b3c9;--desk-border:#d7e2ff26;
+  --desk-panel:#151b2b;--desk-glass:#111828e8;--desk-accent:#abc3f7;
+}
+.desktop-page{color:var(--desk-fg);background:#090d17;isolation:isolate}
+.desktop-page button{color:inherit;border-color:var(--desk-border);background:#e8efff0b}
+.desktop-page button:hover{background:#e8efff1f;border-color:#bbd0ff64}
+.desktop-page .primary{background:#6686c955;border-color:#abc3f788}
+.desktop-page kbd{font:11px var(--font-code);color:var(--desk-muted);white-space:nowrap}
+.desktop-wallpaper{position:fixed;z-index:-1;inset:0;overflow:hidden;pointer-events:none;background:radial-gradient(ellipse at 63% 42%,#242f53,#080d1c 72%)}
+.desktop-wallpaper::before,.desktop-wallpaper::after{content:"";position:absolute;inset:-5%}
+.desktop-wallpaper::before{
+  background:linear-gradient(160deg,#101828a1,#07102048 46%,#070c18a6),url("/milky-way.jpg") center 51%/cover;
+  opacity:.86;animation:wallpaper-drift 118s ease-in-out infinite alternate;
+}
+.desktop-wallpaper::after{
+  background-image:radial-gradient(1px 1px at 11px 23px,#fff9 98%,transparent),radial-gradient(1px 1px at 71px 107px,#a8c8ffb0 98%,transparent),radial-gradient(1px 1px at 159px 133px,#fff8 98%,transparent);
+  background-size:191px 179px,251px 247px,337px 269px;
+  animation:wallpaper-stars 16s ease-in-out infinite alternate;
+}
+@keyframes wallpaper-drift{from{transform:translate3d(-1.3%,-.8%,0) scale(1.03)}to{transform:translate3d(1.4%,.9%,0) scale(1.12)}}
+@keyframes wallpaper-stars{from{opacity:.24;transform:translate3d(-.3%,0,0)}to{opacity:.72;transform:translate3d(.9%,-.9%,0)}}
+[data-wallpaper="night"] .desktop-wallpaper::before,[data-wallpaper="plain"] .desktop-wallpaper::before,[data-wallpaper="plain"] .desktop-wallpaper::after{display:none}
+[data-wallpaper="plain"] .desktop-wallpaper{background:#141b2a}
+[data-wallpaper]:not([data-wallpaper="milky-way"]) #wallpaper-credit{display:none}
+[data-motion="false"] .desktop-wallpaper::before,[data-motion="false"] .desktop-wallpaper::after{animation:none}
+@media(prefers-reduced-motion:reduce){.desktop-wallpaper::before,.desktop-wallpaper::after{animation:none}}
+.desktop-toolbar{min-height:58px;justify-content:flex-start;gap:10px;padding:8px 18px;background:var(--desk-glass);border-color:var(--desk-border);flex-wrap:wrap;backdrop-filter:blur(16px)}
+.desktop-toolbar .brand{margin-right:8px}.desktop-toolbar button{padding:7px 10px;white-space:nowrap}.desktop-toolbar kbd{margin-left:5px}
+#desktop-connection{margin-left:auto;color:var(--desk-muted);font-size:12px}
+.classic-link{color:var(--desk-muted);font-size:12px;padding:6px 0;white-space:nowrap}
+#needs-input-strip{display:flex;align-items:center;gap:12px;background:#291f29f4;border-bottom:1px solid #efb1a348;padding:6px 18px;flex:none}
+#needs-input-count{flex:none;color:#ffd6cb;font-size:12px}
+#needs-input-buttons{display:flex;gap:6px;overflow-x:auto}
+#needs-input-buttons button{color:#fff1e8;white-space:nowrap;padding:6px 10px}
+#desktop{position:relative;display:block;flex:1;min-height:0;overflow:hidden;isolation:isolate}
+#desktop-empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;background:radial-gradient(ellipse at center,#080c1875 0%,transparent 48%)}
+#desktop-empty h1{font-size:clamp(25px,4vw,46px);letter-spacing:-.045em;font-weight:580;text-shadow:0 3px 20px #000}
+#wallpaper-credit{position:absolute;right:11px;bottom:6px;color:#e8edf9;text-shadow:0 1px 4px #000;font-size:11px;z-index:0}
+.desktop-window{flex-direction:column;min-width:0;min-height:0;border-radius:12px;border:1px solid #afc0f069;background:#171c2b;box-shadow:0 21px 80px #0009;overflow:hidden}
+.desktop-window:not([hidden]){display:flex}
+.desktop-window[data-wm-focused]{border-color:#b9ccff;box-shadow:0 25px 88px #000c}
+.desktop-window [data-wm-drag]{cursor:grab;touch-action:none;user-select:none;min-height:38px;padding:4px 7px 4px 12px;gap:9px;background:linear-gradient(120deg,#2c3652,#1d2739);border-color:#c2d0ff26}
+.desktop-window [data-wm-title]{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;font-size:12px;font-weight:600}
+.desktop-window [data-wm-drag] button{height:27px;width:29px;padding:0;font-size:14px;flex:none}
+.desktop-window [data-wm-content]{flex:1;min-width:0;min-height:0;display:flex;padding:0 7px 7px}
+.desktop-window::after{content:"";position:absolute;right:2px;bottom:2px;width:10px;height:10px;pointer-events:none;background:repeating-linear-gradient(135deg,transparent 0 3px,#b8c8e8a0 3px 4px);clip-path:polygon(100% 0,100% 100%,0 100%)}
+.desktop-window[data-wm-stage="maximized"] [data-wm-content]{padding:0}
+.desktop-window[data-wm-stage="maximized"]::after{display:none}
+.desktop-window iframe{width:100%;height:100%;border:0;display:block}
+#desktop-taskbar{display:flex;align-items:center;gap:12px;min-height:47px;padding:6px 14px;background:var(--desk-glass);border-top:1px solid var(--desk-border);backdrop-filter:blur(16px)}
+#taskbar-buttons{display:flex;flex:1;min-width:0;gap:6px;overflow:auto}
+#taskbar-buttons button{max-width:198px;flex:none;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;font-size:12px;padding:6px 10px}
+#taskbar-buttons [aria-pressed=true]{background:#7297dc49;border-color:#b0c9fb90}
+.desktop-key-hint{color:var(--desk-muted);white-space:nowrap;font-size:12px}
+.desktop-page dialog{width:min(465px,calc(100vw - 28px));color:var(--desk-fg);background:var(--desk-panel);border-color:var(--desk-border)}
+.desktop-page dialog::backdrop{background:#04081799}
+.desktop-dialog-heading{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.desktop-dialog-heading h2{margin:0}
+#desktop-search,#wallpaper{width:100%}
+#picker-rows{max-height:min(52vh,435px);overflow:auto;margin:12px 0 0}
+#picker-rows button{display:block;width:100%;text-align:left;margin-bottom:5px}
+#picker-rows button small{display:block;color:var(--desk-muted);overflow:hidden;text-overflow:ellipsis}
+.motion-option{display:flex;align-items:center;gap:8px;font-size:14px}
+#background-status{font-size:12px;color:#f4bcb0}
+@media(max-width:650px){
+  .desktop-toolbar{padding:6px 8px;gap:5px}.desktop-toolbar kbd,.desktop-key-hint{display:none}
+  .desktop-toolbar button{padding:5px 7px;font-size:12px}.desktop-toolbar .brand{font-size:17px;margin-right:0}
+  #desktop-connection{font-size:10px}.desktop-toolbar .classic-link{font-size:11px}
+  #needs-input-strip{padding:4px 8px;gap:5px}#needs-input-buttons button{font-size:11px}
+}

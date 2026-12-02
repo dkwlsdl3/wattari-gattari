@@ -172,6 +172,12 @@ test("web requires local authentication and same-origin JSON for mutations", asy
   const page = await f.request("/");
   assert.equal(page.status, 200); assert.match(await page.text(), /세션 대화/);
   assert.match(page.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+  const desktop = await f.request("/desktop");
+  assert.equal(desktop.status, 200);
+  assert.match(desktop.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+  const pane = await f.request("/pane");
+  assert.equal(pane.status, 200);
+  assert.match(pane.headers.get("content-security-policy"), /frame-ancestors 'self'/);
   assert.equal((await f.request("/api/sessions")).status, 401);
   assert.equal((await f.request("/api/auth", { token: "wrong" })).status, 401);
   assert.equal((await f.get("/style.css")).status, 200);
@@ -216,6 +222,12 @@ test("web appearance follows the Waga configuration across origins and imports b
   assert.equal((await first.post(route, { theme: imported.theme, fonts: {} })).status, 400);
   assert.deepEqual(await (await first.get(route)).json(), { appearance: modified });
   assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
+  const background = "/api/desktop-appearance", chosen = { wallpaper: "night", motion: false };
+  assert.equal((await first.request(background)).status, 401);
+  assert.deepEqual(await (await first.post(background, chosen)).json(), chosen);
+  assert.deepEqual(await (await second.get(background)).json(), chosen);
+  assert.equal((await second.post(background, { ...chosen, wallpaper: "https://elsewhere.example" })).status, 400);
+  assert.deepEqual(await (await second.get(route)).json(), { appearance: modified });
 });
 
 test("session discovery is coalesced and preview uses server identities without exposing sockets", async t => {
