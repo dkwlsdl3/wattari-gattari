@@ -31,13 +31,15 @@ provider·터미널 성능 측정은 아니며, tmux 통합 테스트의 skip �
 node scripts/mutation-check.mjs lifecycle /absolute/new-lifecycle-report
 ```
 
-구획은 `provider`, `overview`, `lifecycle`, `cli`, `title`, `preview`이며 출력은 존재하지 않는 절대 경로입니다.
+이 도구와 아래의 기록 조회는 테스트 소스가 있는 Git 체크아웃에서 실행합니다.
+구획은 `messaging`, `provider`, `overview`, `lifecycle`, `cli`, `title`, `preview`이며 출력은 존재하지 않는 절대 경로입니다.
 실행기는 임시 복사본에 `test/mutation/cases.json`의 변이를 적용합니다.
 원본 checkout·사용자 세션은 변경하지 않으며 Node 외 추가 의존성은 없습니다.
 
 - 정상 baseline → 각 변이의 구문·관련 테스트 → 생존 변이의 전체 테스트 → 복구 baseline 순서로 확인합니다.
 - 일반 실패·테스트 timeout·프로세스 timeout·runner 오류를 구분합니다.
-- TAP 원본, 명령·Node 버전·timeout, source/test/lockfile hash를 `report.json`과 함께 보존합니다.
+- TAP 원본, Node 테스트 이벤트의 JSON 요약, 명령·Node 버전·timeout과 source/test/lockfile hash를 `report.json`과 함께 보존합니다.
+- 각 변이가 실제 테스트 실패로 검출되면 종료 코드 0을 반환합니다. 생존·타임아웃·실행 오류가 남으면 실패로 반환합니다.
 - 자동 생성된 검토 기록은 hash 대상에서 제외합니다. 테스트와 구현은 제외하지 않습니다.
 
 선정 결함 주입이므로 StrykerJS 결과와 점수를 합산하지 않습니다.

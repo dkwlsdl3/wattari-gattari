@@ -9,7 +9,7 @@
   },
   "files": [
     "src",
-    "scripts",
+    "scripts/benchmark.mjs",
     "demo",
     "docs",
     "integrations",
