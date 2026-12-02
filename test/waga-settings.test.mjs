@@ -84,5 +84,25 @@ test("Waga settings keep the last valid file when an atomic rename fails", (t) =
   t.mock.method(fs, "renameSync", () => { throw failure; });
   assert.throws(() => store.setCodexExecutionMode(CODEX_EXECUTION_MODES.YOLO), (error) => error === failure);
   assert.equal(fs.readFileSync(file, "utf8"), original);
-  assert.deepEqual(fs.readdirSync(directory), ["settings.json"]);
+  assert.deepEqual(fs.readdirSync(directory).sort(), ["settings.json", "settings.json.lock"]);
+});
+
+test("saving a Claude-only draft preserves a Codex policy changed in another Dock", t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "waga-proof-concurrent-settings-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const file = path.join(directory, "settings.json");
+  const editor = new WagaSettingsStore(file), otherDock = new WagaSettingsStore(file);
+  otherDock.setCodexExecutionMode(CODEX_EXECUTION_MODES.YOLO);
+  const base = editor.load().providers;
+  const draft = structuredClone(base);
+  draft.claude.launchMode = "background";
+
+  assert.equal(otherDock.toggleCodexExecutionMode(), CODEX_EXECUTION_MODES.DEFAULT);
+  otherDock.setProviderExecutionSettings("claude", { ...base.claude, options: { ...base.claude.options, bare: true } });
+  editor.saveProviderExecutionSettings(draft, { base });
+
+  const saved = otherDock.load();
+  assert.equal(saved.codexExecutionMode, CODEX_EXECUTION_MODES.DEFAULT);
+  assert.equal(saved.providers.claude.launchMode, "background");
+  assert.equal(saved.providers.claude.options.bare, true);
 });

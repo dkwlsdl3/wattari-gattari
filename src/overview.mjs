@@ -1155,10 +1155,10 @@ export async function runOverview({
     }
     try {
       const current = readProviderSettings();
-      settingsPanel = { provider: "claude", drafts: structuredClone(current), selected: 0, error: "" };
+      settingsPanel = { provider: "claude", base: current, drafts: structuredClone(current), selected: 0, error: "" };
       settingsWarning = null;
     } catch (error) {
-      settingsPanel = { provider: "claude", drafts: structuredClone(providerSettings), selected: 0, error: `현재 설정을 읽지 못했습니다: ${error.message}` };
+      settingsPanel = { provider: "claude", base: providerSettings, drafts: structuredClone(providerSettings), selected: 0, error: `현재 설정을 읽지 못했습니다: ${error.message}` };
     }
     render();
   };
@@ -1171,7 +1171,7 @@ export async function runOverview({
       return;
     }
     try {
-      const saved = settingsStore.saveProviderExecutionSettings(settingsPanel.drafts);
+      const saved = settingsStore.saveProviderExecutionSettings(settingsPanel.drafts, { base: settingsPanel.base });
       providerSettings = normalizeAllProviderExecutionSettings(saved);
       codexExecutionMode = codexExecutionModeForSettings(providerSettings.codex);
       settingsWarning = null;

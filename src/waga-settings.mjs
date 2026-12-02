@@ -2,8 +2,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { APP_ID } from "./product.mjs";
+import { withFileLock } from "./file-lock.mjs";
 import { CODEX_EXECUTION_MODES, isCodexExecutionMode } from "./codex-execution.mjs";
 import {
   codexExecutionModeForSettings,
@@ -61,35 +63,60 @@ export class WagaSettingsStore {
 
   setCodexExecutionMode(mode) {
     if (!isCodexExecutionMode(mode)) throw new TypeError("Unknown Codex execution mode");
-    const document = this.#read();
-    document.providers.codex = codexSettingsForExecutionMode(mode, document.providers.codex);
-    this.#write(document);
-    return mode;
+    return this.#update(document => {
+      document.providers.codex = codexSettingsForExecutionMode(mode, document.providers.codex);
+      return mode;
+    });
   }
 
   toggleCodexExecutionMode() {
-    const document = this.#read();
-    const current = codexExecutionModeForSettings(document.providers.codex);
-    const next = current === CODEX_EXECUTION_MODES.YOLO
-      ? CODEX_EXECUTION_MODES.DEFAULT
-      : CODEX_EXECUTION_MODES.YOLO;
-    document.providers.codex = codexSettingsForExecutionMode(next, document.providers.codex);
-    this.#write(document);
-    return next;
+    return this.#update(document => {
+      const current = codexExecutionModeForSettings(document.providers.codex);
+      const next = current === CODEX_EXECUTION_MODES.YOLO
+        ? CODEX_EXECUTION_MODES.DEFAULT
+        : CODEX_EXECUTION_MODES.YOLO;
+      document.providers.codex = codexSettingsForExecutionMode(next, document.providers.codex);
+      return next;
+    });
   }
 
   setProviderExecutionSettings(provider, settings) {
-    const document = this.#read();
-    document.providers[provider] = normalizeProviderExecutionSettings(provider, settings);
-    this.#write(document);
-    return structuredClone(document.providers[provider]);
+    return this.#update(document => {
+      document.providers[provider] = normalizeProviderExecutionSettings(provider, settings);
+      return structuredClone(document.providers[provider]);
+    });
   }
 
-  saveProviderExecutionSettings(settings) {
-    const document = this.#read();
-    document.providers = normalizeAllProviderExecutionSettings(settings);
-    this.#write(document);
-    return structuredClone(document.providers);
+  saveProviderExecutionSettings(settings, { base } = {}) {
+    const draft = normalizeAllProviderExecutionSettings(settings);
+    const initial = base === undefined ? null : normalizeAllProviderExecutionSettings(base);
+    return this.#update(document => {
+      if (!initial) document.providers = draft;
+      else {
+        for (const [provider, profile] of Object.entries(draft)) {
+          const latest = document.providers[provider];
+          for (const [field, value] of Object.entries(profile)) {
+            const previous = initial[provider][field];
+            if (field === "options" || field === "granularApproval") {
+              for (const [key, choice] of Object.entries(value)) {
+                if (!isDeepStrictEqual(choice, previous[key])) latest[field][key] = choice;
+              }
+            } else if (!isDeepStrictEqual(value, previous)) latest[field] = value;
+          }
+          document.providers[provider] = normalizeProviderExecutionSettings(provider, latest);
+        }
+      }
+      return structuredClone(document.providers);
+    });
+  }
+
+  #update(update) {
+    return withFileLock(this.filePath, () => {
+      const document = this.#read();
+      const result = update(document);
+      this.#write(document);
+      return result;
+    });
   }
 
   #read() {
