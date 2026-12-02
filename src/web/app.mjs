@@ -465,6 +465,7 @@ function renderConversation() {
   previewIdentity = identity; previewKey = key;
   if (changed) transcript.replaceChildren();
   const existing = new Map([...transcript.children].map(node => [node.dataset.messageId, node]));
+  const formatAssistant = selected?.hostId ? formatMarkdown : text => formatMarkdown(text, true);
   const ordered = [];
   if (history?.nextCursor) {
     const older = existing.get("older") || el("button", undefined, "older-messages");
@@ -517,7 +518,7 @@ function renderConversation() {
       bubble.dataset.state = item.state;
     } else {
       const message = bubble.querySelector(".message-copy");
-      if (item.role === "assistant") renderFormatted(message, item.text, formatMarkdown);
+      if (item.role === "assistant") renderFormatted(message, item.text, formatAssistant);
       else if (message.textContent !== item.text) message.textContent = item.text;
       const label = bubble.querySelector(":scope > small");
       const caption = `${item.label}${validTime ? ` · ${timestamp.toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hour12: false })}` : ""}`;
@@ -747,6 +748,26 @@ new ResizeObserver(() => {
   $("#latest-messages").style.bottom = `${Math.max(0, detail.bottom - messages.bottom) + 14}px`;
 }).observe($("#messages"));
 $("#latest-messages").onclick = () => { $("#messages").scrollTop = $("#messages").scrollHeight; $("#latest-messages").hidden = true; };
+const imagePreview = $("#image-preview"), previewImage = $("#preview-image"), previewStatus = $("#preview-image-status");
+$("#transcript").addEventListener("click", event => {
+  const link = event.target.closest("a[data-image-preview]");
+  if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  previewImage.alt = link.textContent.trim();
+  previewImage.hidden = true;
+  previewStatus.textContent = "이미지 불러오는 중…";
+  imagePreview.showModal();
+  previewImage.src = link.href;
+});
+previewImage.addEventListener("load", () => {
+  previewImage.hidden = false;
+  previewStatus.textContent = "";
+});
+previewImage.addEventListener("error", () => {
+  previewStatus.textContent = "미리 볼 수 있는 이미지를 찾을 수 없습니다.";
+});
+imagePreview.addEventListener("close", () => previewImage.removeAttribute("src"));
+
 function attachmentTarget() {
   const selected = localSession();
   return selected ? { id: selected.id, key: recipientKey() } : null;

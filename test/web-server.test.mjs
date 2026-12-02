@@ -58,7 +58,7 @@ async function fixture(t, overrides = {}, options = {}) {
     post: (route, value, headers = {}) => request(route, value, { Cookie: cookie, ...headers }), cookie };
 }
 
-test("attachments save exact bytes to unique private paths and only uploaded raster images can be previewed", async t => {
+test("attachment and registered raster previews return exact bytes through authenticated paths", async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "waga-web-attachment-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const attachmentsDirectory = path.join(root, "attachments");
@@ -125,6 +125,18 @@ test("attachments save exact bytes to unique private paths and only uploaded ras
   const linkedFile = path.join(linked, "linked.png");
   await fs.symlink(saved[0].path, linkedFile);
   assert.equal((await f.get(previewURL(linkedFile))).status, 404);
+  const previewPath = filename => `/api/file-preview?${new URLSearchParams({ path: filename })}`;
+  assert.deepEqual(Buffer.from(await (await f.get(previewPath(saved[0].path))).arrayBuffer()), bytes);
+  const registered = path.join(root, "외부 캡처.png"), alias = path.join(root, "심볼릭 링크.png");
+  await fs.writeFile(registered, bytes);
+  await fs.symlink(registered, alias);
+  assert.equal((await f.get(previewPath(registered))).status, 404);
+  await fs.writeFile(path.join(root, "web-preview-images.json"), JSON.stringify([registered, alias]));
+  assert.equal((await f.request(previewPath(registered))).status, 401);
+  assert.equal((await f.get(previewPath(alias))).status, 404);
+  const registeredImage = await f.get(previewPath(registered));
+  assert.equal(registeredImage.headers.get("content-type"), "image/png");
+  assert.deepEqual(Buffer.from(await registeredImage.arrayBuffer()), bytes);
   const instruction = `캡처\n${saved[0].path}\n${saved[1].path}`;
   messages = [{ id: "text-only", role: "user", text: instruction }];
   const review = `/api/sessions/${encodeURIComponent(id)}/review`;

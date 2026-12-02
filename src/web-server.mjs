@@ -129,19 +129,33 @@ async function reviewArtifacts(directory, rows, spans, session, works) {
   return artifacts;
 }
 
-async function readAttachmentImage(directory, id) {
-  const notFound = () => fail(404, "첨부 이미지를 찾을 수 없습니다.");
+const imageNotFound = () => fail(404, "미리 볼 수 있는 이미지를 찾을 수 없습니다.");
+
+async function readRasterImage(file, registered = false) {
   try {
-    const file = await attachmentImageFile(directory, id);
-    if (!file) throw notFound();
+    const type = file && attachmentImageType(file);
+    if (!type) throw imageNotFound();
     const handle = await fs.open(file, fsFlags.O_RDONLY | fsFlags.O_NOFOLLOW | fsFlags.O_NONBLOCK);
     try {
       const info = await handle.stat();
-      if (!info.isFile() || info.size > ATTACHMENT_LIMIT) throw notFound();
-      return { type: attachmentImageType(file), data: await handle.readFile() };
+      if (!info.isFile() || info.size > ATTACHMENT_LIMIT) throw imageNotFound();
+      // Check the opened file to reject symlinks in any component of an exported path.
+      if (registered && await fs.realpath(`/proc/self/fd/${handle.fd}`) !== file) throw imageNotFound();
+      return { type, data: await handle.readFile() };
     } finally { await handle.close(); }
   } catch (error) {
-    if (["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) throw notFound();
+    if (["ENOENT", "ENOTDIR", "ELOOP", "EACCES"].includes(error.code)) throw imageNotFound();
+    throw error;
+  }
+}
+
+async function registeredPreview(filename, directory) {
+  if (!filename || !path.isAbsolute(filename) || !attachmentImageType(filename)) return null;
+  try {
+    const entries = JSON.parse(await fs.readFile(path.join(path.dirname(directory), "web-preview-images.json"), "utf8"));
+    return Array.isArray(entries) && entries.includes(filename) ? filename : null;
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
     throw error;
   }
 }
@@ -556,8 +570,12 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
         json(response, 201, { path: filename, preview }); return;
       }
       const imageMatch = /^\/api\/attachment-images\/(upload-[a-zA-Z0-9]{6})$/.exec(url.pathname);
-      if (request.method === "GET" && imageMatch) {
-        const image = await readAttachmentImage(attachmentRoot, imageMatch[1]);
+      if (request.method === "GET" && (imageMatch || url.pathname === "/api/file-preview")) {
+        const filename = url.searchParams.get("path");
+        const attachment = imageMatch ? await attachmentImageFile(attachmentRoot, imageMatch[1])
+          : (await resolveAttachmentImage(attachmentRoot, filename))?.path;
+        const registered = !imageMatch && !attachment ? await registeredPreview(filename, attachmentRoot) : null;
+        const image = await readRasterImage(attachment ?? registered, Boolean(registered));
         response.writeHead(200, { "Content-Type": image.type, "Cross-Origin-Resource-Policy": "same-origin" });
         response.end(image.data); return;
       }

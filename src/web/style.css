@@ -146,6 +146,9 @@ main:has(#review-panel:not([hidden])){grid-template-columns:minmax(245px,1fr) mi
 #native-fallback[hidden]{display:block!important;position:fixed;left:-20000px;top:0;width:1100px;height:600px;visibility:hidden;pointer-events:none}
 dialog{background:var(--panel);color:var(--text);border:1px solid var(--selected-line);border-radius:12px;padding:24px;width:min(560px,calc(100vw - 32px));max-height:85dvh;overflow:auto;box-shadow:0 24px 100px #0008}dialog::backdrop{background:#0009;backdrop-filter:blur(3px)}
 dialog input,dialog textarea,dialog select{width:100%}.actions{display:flex;justify-content:end;gap:8px;margin-top:24px}
+#image-preview{width:min(1100px,calc(100vw - 32px))}
+#preview-image{width:auto;max-width:100%;max-height:65dvh;object-fit:contain}
+#preview-image-status:empty{display:none}
 #image-editor{width:min(960px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:16px}
 #image-editor::backdrop{background:#0008;backdrop-filter:none}
 .image-editor-heading,.image-tools{display:flex;align-items:center;gap:6px}
