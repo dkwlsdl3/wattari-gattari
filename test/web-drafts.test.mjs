@@ -2,8 +2,19 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DraftStore } from "../src/web/drafts.mjs";
 
+function browserStorage(initial = []) {
+  const values = new Map(initial);
+  return {
+    get length() { return values.size; },
+    key: index => [...values.keys()][index] ?? null,
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key),
+  };
+}
+
 test("drafts survive page reload and remain isolated by work step and native recipient", () => {
-  const storage = new Map(), api = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) };
+  const api = browserStorage();
   const first = new DraftStore(api);
   first.set("flow:edit:claude:A", "A에게 보낼 내용"); first.set("flow:edit:codex:B", "B에게 보낼 내용");
   const reloaded = new DraftStore(api);
@@ -13,8 +24,7 @@ test("drafts survive page reload and remain isolated by work step and native rec
 });
 
 test("attachments survive an empty text draft, reload and editing another recipient", () => {
-  const storage = new Map([["waga.drafts.v1", JSON.stringify([["codex:A", "이전 초안"]])]]);
-  const api = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) };
+  const api = browserStorage([["waga.drafts.v1", JSON.stringify([["codex:A", "이전 초안"]])]]);
   const first = new DraftStore(api);
   const screenshot = { name: "화면.png", path: "/tmp/waga-proof/화면.png" };
   assert.equal(first.get("codex:A"), "이전 초안");
@@ -41,8 +51,7 @@ test("disabled or corrupt browser storage keeps drafts usable in memory", () => 
 
 test("open tabs preserve each other's drafts and attachments and can clear a legacy draft", () => {
   const attachment = { name: "화면.png", path: "/tmp/waga-proof/화면.png" };
-  const storage = new Map([["waga.drafts.v1", JSON.stringify([["codex:A", "이전 초안", [attachment]]])]]);
-  const api = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) };
+  const api = browserStorage([["waga.drafts.v1", JSON.stringify([["codex:A", "이전 초안", [attachment]]])]]);
   const left = new DraftStore(api), right = new DraftStore(api);
   left.set("codex:A", "수정한 초안");
   right.set("claude:B", "다른 초안");
@@ -54,4 +63,21 @@ test("open tabs preserve each other's drafts and attachments and can clear a leg
   assert.equal(reloaded.get("codex:A"), undefined);
   assert.deepEqual(reloaded.getFiles("codex:A"), []);
   assert.equal(reloaded.get("claude:B"), "다른 초안");
+});
+
+test("retains the 100 most recently saved drafts across tabs without reviving evicted legacy rows", () => {
+  const attachment = { name: "old.png", path: "/tmp/waga-proof/old.png" };
+  const api = browserStorage([["waga.drafts.v1", JSON.stringify([["legacy", "", [attachment]]])]]);
+  const left = new DraftStore(api), right = new DraftStore(api);
+  for (let index = 0; index < 99; index++) left.set(`recipient-${index}`, `draft-${index}`);
+  left.set("recipient-0", "updated");
+  right.set("newest", "new draft");
+  assert.deepEqual(left.getFiles("legacy"), []);
+  right.set("last", "another draft");
+  const reload = new DraftStore(api);
+  assert.deepEqual(reload.getFiles("legacy"), []);
+  assert.equal(reload.get("recipient-0"), "updated");
+  assert.equal(reload.get("recipient-1"), undefined);
+  assert.equal(reload.get("last"), "another draft");
+  assert.equal(api.length, 102); // Legacy bundle and its tombstone, plus 100 active drafts.
 });
