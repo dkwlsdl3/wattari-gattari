@@ -2,11 +2,11 @@
   "messaging": {
     "tests": ["test/message-delivery.test.mjs"],
     "mutations": [
-      {"id":"corrupt-pending-body","file":"src/message-delivery.mjs","from":"durable: true, payload, origin, sequence","to":"durable: true, payload: payload + ' corrupted', origin, sequence"},
+      {"id":"corrupt-pending-body","file":"src/request-store.mjs","from":"queued: { payload, origin, sequence, waitTimeoutMs, replyTimeoutMs }","to":"queued: { payload: payload + ' corrupted', origin, sequence, waitTimeoutMs, replyTimeoutMs }"},
       {"id":"drop-worker-ownership","file":"src/message-delivery.mjs","from":"if (lock.status === 1) return;\n      if (lock.status !== 0) throw fail('DELIVERY_LOCK_FAILED', 'Cannot acquire delivery ownership');","to":";"},
       {"id":"retain-unknown-body","file":"src/session-bridge.mjs","from":"if (record.durable && event.state === 'submitting') fields.payload = undefined;","to":";"},
       {"id":"restart-queue-deadline","file":"src/session-bridge.mjs","from":"record.waitTimeoutMs - (Date.now() - record.createdAt)","to":"record.waitTimeoutMs"},
-      {"id":"count-dead-submitted-workers","file":"src/message-delivery.mjs","from":" && (row.delivery === 'not-sent' || this.store.active(row))","to":""}
+      {"id":"count-dead-submitted-workers","file":"src/request-store.mjs","from":"(row.durable && this.active(row))","to":"(row.durable && !row.finished)"}
     ]
   },
   "preview": {
@@ -49,7 +49,7 @@
       {"id":"leave-closing-socket","file":"src/codex-app-server.mjs","from":"if (this.#socket.readyState === WebSocket.CLOSING) { this.#socket.terminate(); return; }","to":"if (this.#socket.readyState === WebSocket.CLOSING) return;"},
       {"id":"accept-cursor-loop","file":"src/providers/codex.mjs","from":"cursor && seen.has(cursor)","to":"false"},
       {"id":"accept-partial-snapshot","file":"src/providers/codex.mjs","from":"if (failed) throw failed.reason;","to":"if (false) throw failed.reason;"},
-      {"id":"wrong-answer-turn","file":"src/providers/codex.mjs","from":"entry.turnId === turnId && entry.item?.type","to":"entry.item?.type"},
+      {"id":"wrong-answer-turn","file":"src/providers/codex.mjs","from":"({ turnId: itemTurnId, item }) => itemTurnId === turnId\n    && item?.type","to":"({ item }) => item?.type"},
       {"id":"wrong-completion-turn","file":"src/providers/codex.mjs","from":"candidate.id === turnId","to":"true"},
       {"id":"skip-initialize","file":"src/providers/codex.mjs","from":"await client.initialize();\n      return await operation(client, daemon);","to":";\n      return await operation(client, daemon);"},
       {"id":"skip-client-close","file":"src/providers/codex.mjs","from":"return await operation(client, daemon);\n    } finally {\n      await client.close();","to":"return await operation(client, daemon);\n    } finally {\n      ;"},
@@ -111,11 +111,11 @@
   "overview": {
     "tests": ["test/discovery-refresh.test.mjs", "test/overview.test.mjs", "test/overview-lifecycle.test.mjs", "test/dock-order.test.mjs", "test/session-alias-catalog.test.mjs", "test/storage-failures.test.mjs", "test/session-bridge.test.mjs"],
     "mutations": [
-      {"id":"archive-wait-view-before-unlock","file":"src/overview.mjs","from":"archived = true;\n        archivedSessionIds.add(target.id);","to":"archived = true; await workspace.closeSessionView?.(target);\n        archivedSessionIds.add(target.id);"},
-      {"id":"archive-wait-list-before-unlock","file":"src/overview.mjs","from":"archived = true;\n        archivedSessionIds.add(target.id);","to":"archived = true; await refresh({ whileBusy: true, force: true });\n        archivedSessionIds.add(target.id);"},
+      {"id":"archive-wait-view-before-unlock","file":"src/overview.mjs","from":"archived = true;\n        archivedSessions.set(target.id, target);","to":"archived = true; await workspace.closeSessionView?.(target);\n        archivedSessions.set(target.id, target);"},
+      {"id":"archive-wait-list-before-unlock","file":"src/overview.mjs","from":"archived = true;\n        archivedSessions.set(target.id, target);","to":"archived = true; await refresh({ whileBusy: true, force: true });\n        archivedSessions.set(target.id, target);"},
       {"id":"archive-before-native-ack","file":"src/overview.mjs","from":"await bridge.archive(target.id, scope);","to":"void bridge.archive(target.id, scope).catch(() => {});"},
       {"id":"archive-cleanup-after-failure","file":"src/overview.mjs","from":"if (!archived || closed) return;","to":"if (closed) return;"},
-      {"id":"archive-forget-tombstone","file":"src/overview.mjs","from":"archivedSessionIds.add(target.id);","to":";"},
+      {"id":"archive-forget-tombstone","file":"src/overview.mjs","from":"archivedSessions.set(target.id, target);","to":";"},
       {"id":"archive-drop-cleanup-warning","file":"src/overview.mjs","from":"if (closeWarning && !closed) {","to":"if (false) {"},
       {"id":"drop-created-session-metadata","file":"src/session-bridge.mjs","from":"if (session) return { ...created, ...(selectedRouting ? { routing: selectedRouting } : {}), session };","to":"if (false) return { ...created, ...(selectedRouting ? { routing: selectedRouting } : {}), session };"},
       {"id":"wait-full-list-before-unlock","file":"src/overview.mjs","from":"created = await bridge.create(draft.provider, draft.prompt, createOptions);","to":"created = await bridge.create(draft.provider, draft.prompt, createOptions); await refresh({ whileBusy: true, force: true });"},
@@ -135,7 +135,7 @@
       {"id":"accept-late-discovery","file":"src/overview.mjs","from":"if (closed || nativeOpen || generation !== state.generation) return;","to":"if (nativeOpen) return;"},
       {"id":"lose-forced-refresh","file":"src/overview.mjs","from":"state.queued = true; state.generation++;","to":"state.generation++;"},
       {"id":"leak-signal-listener","file":"src/overview.mjs","from":"process.off(\"SIGTERM\", cleanup);","to":";"},
-      {"id":"block-exit-on-discovery","file":"src/overview.mjs","from":"void refresh({ force: true });\n  return await completed;","to":"await refresh({ force: true });\n  return await completed;"},
+      {"id":"block-exit-on-discovery","file":"src/overview.mjs","from":"void refresh({ force: true });\n  if (newTask) refreshNewTaskRouting();","to":"await refresh({ force: true });\n  if (newTask) refreshNewTaskRouting();"},
       {"id":"skip-order-persist","file":"src/dock-order.mjs","from":"this.#write(document);","to":";"},
       {"id":"skip-alias-persist","file":"src/session-alias-catalog.mjs","from":"this.#write(document);","to":";"},
       {"id":"leak-order-temp","file":"src/dock-order.mjs","from":"if (fs.existsSync(temporary)) fs.unlinkSync(temporary);","to":";"},
