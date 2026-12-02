@@ -96,10 +96,10 @@ export async function queryHost(host, { run = execute } = {}) {
   return data;
 }
 
-export async function queryHostHistory(host, sessionId, { cursor, run = execute } = {}) {
+export async function queryHostHistory(host, sessionId, { cursor, signal, run = execute } = {}) {
   const args = ["history", sessionId, ...(cursor == null ? [] : ["--cursor", cursor])];
   const spec = remoteCommand(host, { args });
-  const { stdout } = await run(spec.command, spec.args, { encoding: "utf8", timeout: 10_000, maxBuffer: 8 * 1024 * 1024, killSignal: "SIGKILL" });
+  const { stdout } = await run(spec.command, spec.args, { encoding: "utf8", timeout: 10_000, maxBuffer: 8 * 1024 * 1024, killSignal: "SIGKILL", ...(signal ? { signal } : {}) });
   const page = JSON.parse(stdout);
   if (page?.sessionId !== sessionId || !Array.isArray(page.messages)
     || (page.nextCursor != null && typeof page.nextCursor !== "string")

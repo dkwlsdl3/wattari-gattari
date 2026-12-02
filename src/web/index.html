@@ -14,6 +14,7 @@
     <button id="toggle-sessions" aria-expanded="false">세션 목록</button>
     <div id="provider-usage" aria-label="제공자 사용량"></div>
     <span id="connection" role="status">연결 중</span>
+    <button id="open-conversation-search" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+F Meta+F">대화 검색</button>
     <button id="open-settings" type="button" aria-haspopup="dialog" disabled>설정</button>
     <button id="refresh" aria-label="새로고침">↻</button>
   </header>
@@ -68,6 +69,20 @@
       <div id="review-items"></div>
     </aside>
   </main>
+  <dialog id="conversation-search" aria-labelledby="conversation-search-heading">
+    <div class="dialog-heading">
+      <h2 id="conversation-search-heading">대화 검색</h2>
+      <button type="button" data-close="conversation-search">닫기</button>
+    </div>
+    <div class="conversation-search-scopes" role="group" aria-label="검색 범위">
+      <button type="button" data-search-scope="current" aria-pressed="true">현재 세션</button>
+      <button type="button" data-search-scope="all" aria-pressed="false">전체 세션</button>
+    </div>
+    <input type="search" aria-label="대화 검색어" aria-describedby="conversation-search-help" maxlength="200" placeholder="대화에 나온 단어를 입력하세요">
+    <small id="conversation-search-help" class="muted">검색창에서 Tab으로 범위를 전환하고 ↓로 결과를 선택합니다.</small>
+    <p id="conversation-search-status" role="status">대화에 나온 단어를 입력하세요.</p>
+    <div id="conversation-search-results" aria-label="대화 검색 결과"></div>
+  </dialog>
   <dialog id="file-preview" aria-labelledby="file-preview-heading">
     <h2 id="file-preview-heading">파일 미리보기</h2>
     <p id="preview-file-name" class="muted"></p>

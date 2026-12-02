@@ -3,6 +3,7 @@ import { initTerminal } from "./terminal.mjs";
 import { DraftStore } from "./drafts.mjs";
 import { conversationItems, mergeMessages } from "./conversation.mjs";
 import { initHistoryStream, mergeLatestHistory } from "./history-stream.mjs";
+import { initConversationSearch } from "./conversation-search.mjs";
 import { formatCommand, formatFileSource, formatMarkdown, formatToolOutput } from "./format.mjs";
 import { initSettings } from "./settings.mjs";
 import { initImageEditor } from "./image-editor.mjs";
@@ -17,6 +18,7 @@ let sending = false, activityTimer, streamWarning = "";
 let directSessionId = "", composerRecipient = "", previewKey = "", previewIdentity = "", warning = "";
 let browserStorage; try { browserStorage = localStorage; } catch {}
 const histories = new Map(), drafts = new DraftStore(browserStorage);
+let anchoredHistory;
 const operations = new Map();
 const seenAttention = new Map();
 let attentionTarget;
@@ -55,7 +57,8 @@ async function selectSession(id) {
   showSessionSidebar(false);
   if (directSessionId === id) return;
   if (id !== attentionTarget?.sessionId) attentionTarget = null;
-  scrollPositions.set(previewIdentity, $("#messages").scrollTop);
+  if (!anchoredHistory) scrollPositions.set(previewIdentity, $("#messages").scrollTop);
+  anchoredHistory = undefined;
   directSessionId = id;
   try { browserStorage.setItem("waga:selected-session", id); } catch {}
   notice(); render();
@@ -227,8 +230,9 @@ const hostSessions = () => hostView === "" ? sessions : [
   ...(hostView === "*" ? sessions : []),
   ...remoteHosts.filter(host => hostView === "*" || host.id === hostView).flatMap(host => host.sessions),
 ];
-const session = () => sessions.find(row => row.id === directSessionId)
-  ?? remoteHosts.flatMap(host => host.sessions).find(row => row.id === directSessionId);
+const findSession = id => sessions.find(row => row.id === id)
+  ?? remoteHosts.flatMap(host => host.sessions).find(row => row.id === id);
+const session = () => findSession(directSessionId);
 const localSession = () => session()?.hostId ? null : session();
 const sessionRoute = row => row.hostId
   ? `hosts/${encodeURIComponent(row.hostId)}/sessions/${encodeURIComponent(row.nativeSessionId)}`
@@ -251,8 +255,8 @@ function renderFormatted(node, text, format) {
   formattedText.set(node, text);
 }
 function notice(message = "") { $("#notice").textContent = message; $("#notice").hidden = !message; }
-async function api(route, value) {
-  const response = await fetch(`/api/${route}`, value === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) });
+async function api(route, value, { signal } = {}) {
+  const response = await fetch(`/api/${route}`, value === undefined ? { signal } : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(value), signal });
   const result = await response.json(); if (!response.ok) throw Object.assign(new Error(result.error?.message ?? `요청 실패 (${response.status})`), { status: response.status }); return result;
 }
 function render() { renderSidebar(); renderDetail(); }
@@ -455,10 +459,11 @@ async function openReview() {
 function renderConversation() {
   const selected = session(), messages = $("#messages"), transcript = $("#transcript");
   const identity = selected ? `${selected.id}:${selected.cwd}` : activeKey();
-  const history = histories.get(identity);
+  const anchored = anchoredHistory?.identity === identity;
+  const history = anchored ? anchoredHistory : histories.get(identity);
   const items = conversationItems({ history: history?.messages ?? [] });
   renderSessionStatus();
-  const key = JSON.stringify([identity, history?.nextCursor, history?.loading, selected?.hostId && [selected.webHistory, selected.hostReachable], items]); if (key === previewKey) return;
+  const key = JSON.stringify([identity, anchored, history?.nextCursor, history?.loading, selected?.hostId && [selected.webHistory, selected.hostReachable], items]); if (key === previewKey) return;
   const scrollTop = messages.scrollTop;
   const changed = identity !== previewIdentity;
   const follow = changed || messages.scrollHeight - messages.scrollTop - messages.clientHeight < 80;
@@ -533,19 +538,22 @@ function renderConversation() {
   for (const child of [...transcript.children]) if (!retained.has(child)) child.remove();
   for (const [index, node] of ordered.entries()) if (transcript.children[index] !== node) transcript.insertBefore(node, transcript.children[index] || null);
   messages.scrollTop = changed && scrollPositions.has(identity) ? scrollPositions.get(identity) : follow ? messages.scrollHeight : scrollTop;
-  $("#latest-messages").hidden = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 100;
+  $("#latest-messages").hidden = !anchored && messages.scrollHeight - messages.scrollTop - messages.clientHeight < 100;
   focusAttention();
 }
 async function loadHistory(older = false, streamedPage) {
   const selected = session(), identity = selected ? `${selected.id}:${selected.cwd}` : "";
   if (!selected || selected.hostId && (!selected.webHistory || !selected.hostReachable)) return;
-  const current = histories.get(identity) ?? { messages: [], nextCursor: null, loading: false };
+  const anchor = older && anchoredHistory?.identity === identity ? anchoredHistory : undefined;
+  const current = anchor ?? histories.get(identity) ?? { messages: [], nextCursor: null, loading: false };
   if (streamedPage) current.latestPage = streamedPage;
   if (current.loading || (older && !current.nextCursor)
     || (!older && !streamedPage && Date.now() - (current.lastReadAt ?? 0) < (selected.hostId ? 5000 : 750))) return;
-  histories.set(identity, current);
-  if (histories.size > 20) histories.delete(histories.keys().next().value);
-  const isCurrent = () => session()?.id === selected.id && session()?.cwd === selected.cwd;
+  if (!anchor) {
+    histories.set(identity, current);
+    if (histories.size > 20) histories.delete(histories.keys().next().value);
+  }
+  const isCurrent = () => session()?.id === selected.id && session()?.cwd === selected.cwd && (!anchor || anchoredHistory === anchor);
   const readPage = cursor => api(`${sessionRoute(selected)}/messages${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
   const showSkipped = page => { if (page.skipped && isCurrent()) notice("일부 로그 항목을 읽지 못했습니다."); };
   const showError = error => { if (isCurrent()) notice(`대화 조회 실패: ${error.message}`); };
@@ -583,6 +591,38 @@ async function loadHistory(older = false, streamedPage) {
     if (isCurrent()) renderConversation();
   }
 }
+
+initConversationSearch({ api, sessionId: () => session()?.id, async openResult(result, signal) {
+  const selector = `#transcript [data-message-id="${CSS.escape(result.id)}"]`;
+  const currentMatch = session()?.id === result.sessionId && $(selector);
+  $("#transcript .search-hit")?.classList.remove("search-hit");
+  if (currentMatch) { attentionTarget = null; return currentMatch; }
+
+  let selected = findSession(result.sessionId);
+  if (!selected && result.sessionId.includes("/")) {
+    await refreshHosts();
+    selected = findSession(result.sessionId);
+  }
+  if (!selected) throw new Error("대화가 있는 세션을 찾을 수 없습니다.");
+  const identity = `${selected.id}:${selected.cwd}`;
+  const known = histories.get(identity)?.messages.some(row => row.id === result.id);
+  const query = new URLSearchParams({ sessionId: selected.id, messageId: result.id });
+  const page = known ? null : await api(`conversation-search/locate?${query}`, undefined, { signal });
+  signal.throwIfAborted();
+  if (!hostSessions().some(row => row.id === selected.id)) {
+    hostView = "*";
+    $("#host-picker").value = hostView;
+  }
+  attentionTarget = null;
+  await selectSession(selected.id);
+  signal.throwIfAborted();
+  if (session()?.id !== selected.id || session()?.cwd !== selected.cwd) throw new Error("선택한 세션이 바뀌었습니다.");
+  anchoredHistory = page ? { identity, ...page, loaded: true } : undefined;
+  renderConversation();
+  const target = $(selector);
+  if (!target) throw new Error("대화 위치를 찾을 수 없습니다.");
+  return target;
+} });
 
 async function refreshHosts() {
   if (refreshingHosts) return;
@@ -738,8 +778,8 @@ for (const action of ["rename", "archive"]) $(`#${action}-form`).addEventListene
   } catch (error) { notice(error.message); } finally { button.disabled = false; }
 });
 $("#messages").addEventListener("scroll", () => {
-  $("#latest-messages").hidden = $("#messages").scrollHeight - $("#messages").scrollTop - $("#messages").clientHeight < 100;
-  scrollPositions.set(previewIdentity, $("#messages").scrollTop);
+  $("#latest-messages").hidden = !anchoredHistory && $("#messages").scrollHeight - $("#messages").scrollTop - $("#messages").clientHeight < 100;
+  if (!anchoredHistory) scrollPositions.set(previewIdentity, $("#messages").scrollTop);
   while (scrollPositions.size > 20) scrollPositions.delete(scrollPositions.keys().next().value);
   if ($("#messages").scrollTop < 80) void loadHistory(true);
 });
@@ -747,7 +787,15 @@ new ResizeObserver(() => {
   const detail = $("#detail").getBoundingClientRect(), messages = $("#messages").getBoundingClientRect();
   $("#latest-messages").style.bottom = `${Math.max(0, detail.bottom - messages.bottom) + 14}px`;
 }).observe($("#messages"));
-$("#latest-messages").onclick = () => { $("#messages").scrollTop = $("#messages").scrollHeight; $("#latest-messages").hidden = true; };
+$("#latest-messages").onclick = () => {
+  if (anchoredHistory) {
+    anchoredHistory = undefined;
+    renderConversation();
+    void loadHistory();
+  }
+  $("#messages").scrollTop = $("#messages").scrollHeight;
+  $("#latest-messages").hidden = true;
+};
 const filePreview = $("#file-preview"), previewImage = $("#preview-image"), previewText = $("#preview-text"), previewStatus = $("#preview-file-status");
 const previewCode = $("#preview-code"), previewNumbers = $("#preview-line-numbers"), previewLine = $("#preview-line");
 const previewJsonFormat = $("#preview-json-format");

@@ -21,6 +21,7 @@ import { ExecutionStore } from "./execution-store.mjs";
 import { WorkflowStore } from "./workflow-store.mjs";
 import { installWebTerminal } from "./web-terminal.mjs";
 import { historyStreams } from "./history-stream.mjs";
+import { conversationSearch } from "./conversation-search.mjs";
 import { claudeConversationRecord, codexConversationItem, isCodexAnswerPhase } from "./session-history.mjs";
 import { WagaSettingsStore } from "./waga-settings.mjs";
 import { WebAppearanceStore } from "./web-appearance-store.mjs";
@@ -33,6 +34,7 @@ const ASSETS = new Map([
   ["/drafts.mjs", ["drafts.mjs", "text/javascript; charset=utf-8"]],
   ["/image-editor.mjs", ["image-editor.mjs", "text/javascript; charset=utf-8"]],
   ["/conversation.mjs", ["conversation.mjs", "text/javascript; charset=utf-8"]],
+  ["/conversation-search.mjs", ["conversation-search.mjs", "text/javascript; charset=utf-8"]],
   ["/format.mjs", ["format.mjs", "text/javascript; charset=utf-8"]],
   ["/theme.mjs", ["theme.mjs", "text/javascript; charset=utf-8"]],
   ["/fonts.mjs", ["fonts.mjs", "text/javascript; charset=utf-8"]],
@@ -266,6 +268,7 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
   let snapshot = null, discovering = null, readingRequests = null, requestsSnapshot = null;
   let active = 0, closing = false, closed = null;
   let globalDock, nextHostsRefresh = 0;
+  const search = conversationSearch(now);
   async function connectedHosts() {
     if (!globalDock || now() >= nextHostsRefresh && !globalDock.pending) {
       const config = readHosts();
@@ -305,6 +308,31 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
       .then(value => { snapshot = { at: now(), value }; return value; }).finally(() => { discovering = null; });
     return discovering;
   };
+  async function conversationSources(all, sessionId) {
+    const sources = [];
+    let unavailableHosts = 0;
+    if (all || !sessionId?.includes("/")) {
+      for (const row of (await discover()).sessions) {
+        if (all || row.id === sessionId) sources.push({ ...row, read: options => bridge.history(row, { ...options, activities: true }) });
+      }
+    }
+    if (all || sessionId?.includes("/")) {
+      for (const host of (await connectedHosts()).filter(row => !row.local)) {
+        if (!all && !sessionId.startsWith(`${host.id}/`)) continue;
+        if (!["available", "partial"].includes(host.status) || !host.summary?.webHistory) {
+          unavailableHosts++;
+          continue;
+        }
+        for (const row of host.summary.sessions) {
+          const id = `${host.id}/${row.id}`;
+          if (all || id === sessionId) sources.push({ ...row, id, hostName: host.name, read: options => remoteHistory(host, row.id, options) });
+        }
+      }
+    }
+    // Search the open conversation first even when the scope covers all PCs.
+    sources.sort((a, b) => Number(b.id === sessionId) - Number(a.id === sessionId));
+    return { sources, unavailableHosts };
+  }
   const recent = async () => {
     if (requestsSnapshot && now() - requestsSnapshot.at < 2_000) return requestsSnapshot.value;
     if (!readingRequests) readingRequests = Promise.resolve().then(() => bridge.recentRequests())
@@ -377,6 +405,29 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
             canConnect: ["available", "partial"].includes(host.status) && host.summary.openSession === true,
           })),
         })) }); return;
+      }
+      if (request.method === "GET" && url.pathname === "/api/conversation-search") {
+        const q = url.searchParams.get("q")?.trim(), scope = url.searchParams.get("scope");
+        if (!q || q.length > 200 || q.includes("\0") || !["current", "all"].includes(scope)) throw fail(400, "검색어와 검색 범위를 확인해 주세요.");
+        const { sources, unavailableHosts } = await conversationSources(scope === "all", url.searchParams.get("sessionId"));
+        try {
+          const result = await search.query(sources, q, { refresh: url.searchParams.get("refresh") === "1" });
+          json(response, 200, { ...result, unavailableHosts }); return;
+        } catch (error) {
+          if (error.code === "ERR_UNKNOWN_BUILTIN_MODULE") throw fail(503, "대화 검색은 SQLite를 지원하는 Node.js가 필요합니다.");
+          throw error;
+        }
+      }
+      if (request.method === "GET" && url.pathname === "/api/conversation-search/locate") {
+        const sessionId = url.searchParams.get("sessionId"), id = url.searchParams.get("messageId");
+        if (!sessionId || !id) throw fail(400, "세션과 메시지를 확인해 주세요.");
+        const { sources } = await conversationSources(false, sessionId);
+        if (!sources.length) throw fail(404, "세션의 대화 기록을 읽을 수 없습니다.");
+        const controller = new AbortController();
+        response.once("close", () => controller.abort());
+        const page = await search.locate(sources[0], id, controller.signal);
+        if (!page) throw fail(404, "원문에서 메시지를 찾을 수 없습니다. 다시 검색해 주세요.");
+        json(response, 200, page); return;
       }
       const remote = /^\/api\/hosts\/([^/]+)\/sessions\/([^/]+)\/(messages|connection)$/.exec(url.pathname);
       if (remote) {
@@ -833,7 +884,7 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
     closing = true;
     clearInterval(collectionTimer); collector.close();
     clearInterval(trackingTimer); tracker.close();
-    streams.close(); terminals.close();
+    streams.close(); terminals.close(); search.close();
     closed ??= new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     return closed;
   } };

@@ -58,6 +58,49 @@ async function fixture(t, overrides = {}, options = {}) {
     post: (route, value, headers = {}) => request(route, value, { Cookie: cookie, ...headers }), cookie };
 }
 
+test("conversation search publishes partial results and locates older messages on the owning PC", async t => {
+  const previousPage = Promise.withResolvers();
+  t.after(() => previousPage.resolve());
+  const remote = { id: "work-pc", name: "Work PC", ssh: "user@work-pc", command: "waga" };
+  const latest = { id: "recent", role: "assistant", text: "현재 오라클 마이그레이션 작업 결과" };
+  const older = { id: "shared-id", role: "user", text: "예전 오라클 마이그레이션 작업은 어땠나요?" };
+  const remoteRow = { id: older.id, role: "assistant", text: "원격 오라클 마이그레이션 완료" };
+  const f = await fixture(t, { history: async (_session, { cursor }) => {
+    if (!cursor) return { messages: [latest], nextCursor: "older" };
+    assert.equal(cursor, "older");
+    await previousPage.promise;
+    return { messages: [older], nextCursor: null };
+  } }, {
+    readHosts: () => ({ local: { id: "local", name: "Local" }, hosts: [remote] }),
+    remoteQuery: async () => ({ sessions: [session], webHistory: true }),
+    remoteHistory: async () => ({ messages: [remoteRow], nextCursor: null }),
+  });
+  const search = (q, scope) => `/api/conversation-search?${new URLSearchParams({ q, scope, sessionId: id })}`;
+  const read = async (q, scope, ready) => {
+    const timeout = AbortSignal.timeout(2_000);
+    while (true) {
+      timeout.throwIfAborted();
+      const response = await f.get(search(q, scope));
+      assert.equal(response.status, 200);
+      const page = await response.json();
+      if (ready(page)) return page;
+      await tick();
+    }
+  };
+  assert.equal((await f.request(search("오라클", "current"))).status, 401);
+  const partial = await read("오라클", "current", page => page.results.length > 0);
+  assert.equal(partial.pending, 1);
+  assert.deepEqual(partial.results.map(row => row.id), [latest.id]);
+  previousPage.resolve();
+  const local = await read("그레이션 예전", "current", page => !page.pending);
+  assert.deepEqual(local.results.map(row => [row.id, row.role]), [[older.id, "user"]]);
+  const all = await read("오라클", "all", page => !page.pending && page.results.length === 3);
+  assert.deepEqual(all.results.filter(row => row.id === older.id).map(row => row.sessionId).sort(), [id, `${remote.id}/${id}`].sort());
+  const locate = target => `/api/conversation-search/locate?${new URLSearchParams({ sessionId: target, messageId: older.id })}`;
+  assert.deepEqual((await (await f.get(locate(id))).json()).messages, [older]);
+  assert.deepEqual((await (await f.get(locate(`${remote.id}/${id}`))).json()).messages, [remoteRow]);
+});
+
 test("attachment and registered raster previews return exact bytes through authenticated paths", async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "waga-web-attachment-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
