@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
-import { stripVTControlCharacters } from "node:util";
+import widthOf from "string-width";
 
 import { CODEX_EXECUTION_MODES, codexExecutionLabel } from "./codex-execution.mjs";
 import { fallbackRouting, routingSummary } from "./model-router.mjs";
@@ -66,25 +66,15 @@ function safeText(value) {
   return String(value ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim();
 }
 
-function cellWidth(character) {
-  const code = character.codePointAt(0);
-  if (code >= 0x300 && code <= 0x36f) return 0;
-  if (code >= 0x1100 && (code <= 0x115f || (code >= 0x2e80 && code <= 0xa4cf) || (code >= 0xac00 && code <= 0xd7a3) || (code >= 0xf900 && code <= 0xfaff) || (code >= 0x1f300 && code <= 0x1faff))) return 2;
-  return 1;
-}
-
 function graphemes(value) {
   return [...graphemeSegmenter.segment(String(value))].map(({ segment }) => segment);
-}
-
-function widthOf(value) {
-  return [...String(value)].reduce((sum, character) => sum + cellWidth(character), 0);
 }
 
 function fit(value, width) {
   const clean = safeText(value);
   if (width <= 0) return "";
-  if (widthOf(clean) <= width) return `${clean}${" ".repeat(width - widthOf(clean))}`;
+  const cleanWidth = widthOf(clean);
+  if (cleanWidth <= width) return `${clean}${" ".repeat(width - cleanWidth)}`;
   let result = "";
   let used = 0;
   for (const grapheme of graphemes(clean)) {
@@ -99,20 +89,24 @@ function fit(value, width) {
 function editorLine(value, cursor, width) {
   const cells = graphemes(value).map((cell) => cell === "\n" ? "↵" : cell === "\t" ? "⇥" : cell);
   const contentWidth = Math.max(1, width - 2);
-  let start = 0;
-  while (start < cursor && widthOf(cells.slice(start, cursor).join("")) >= contentWidth) start += 1;
-  let end = start;
-  let used = 0;
+  const atCursor = cells[cursor] ?? " ";
+  const cursorWidth = widthOf(atCursor);
+  let start = cursor;
+  let used = cursorWidth;
+  while (start > 0) {
+    const size = widthOf(cells[start - 1]);
+    if (used + size > contentWidth) break;
+    used += size;
+    start--;
+  }
+  let end = cursor + 1;
   while (end < cells.length) {
     const size = widthOf(cells[end]);
-    if (used + size > contentWidth - 1) break;
+    if (used + size > contentWidth) break;
     used += size;
-    end += 1;
+    end++;
   }
-  const before = cells.slice(start, cursor).join("");
-  const atCursor = cells[cursor] ?? " ";
-  const after = cells.slice(cursor + 1, end).join("");
-  return `› ${before}${ESC}7m${atCursor}${RESET}${after}`;
+  return `› ${cells.slice(start, cursor).join("")}${ESC}7m${cursorWidth <= contentWidth ? atCursor : " "}${RESET}${cells.slice(cursor + 1, end).join("")}`;
 }
 
 function promptRows(value, cursor, width, maxRows = 5) {
@@ -485,7 +479,7 @@ function wrapPreviewLines(text, width) {
     let used = 0;
     for (const grapheme of graphemes(paragraph)) {
       const size = widthOf(grapheme);
-      if (used + size > width) {
+      if (line && used + size > width) {
         result.push(line); line = ""; used = 0;
       }
       line += grapheme; used += size;
@@ -582,6 +576,12 @@ export function buildGlobalDockFrame({ rows, selectedId, currentHost, query = ""
   return lines.slice(0, height).join("\n");
 }
 
+function previewRowCounts(height) {
+  const contentRows = Math.max(0, height - 6);
+  const inputRows = Math.min(Math.max(0, contentRows - 1), Math.max(2, Math.floor(contentRows * 0.4)));
+  return { inputRows, outputRows: contentRows - inputRows };
+}
+
 function previewLines(session, preview, width, height, outputOffset = 0) {
   const heading = session ? `${session.provider === "claude" ? "CLAUDE" : "CODEX"} · ${session.name}` : "세션 미리보기";
   const brand = session?.provider === "claude" ? THEME.claude : THEME.codex;
@@ -592,43 +592,55 @@ function previewLines(session, preview, width, height, outputOffset = 0) {
       : preview?.state === "error" ? `미리보기를 읽지 못했습니다: ${preview.error || "조회 오류"}. 잠시 후 재시도합니다.` : "최근 대화를 읽는 중입니다…";
     return [...lines, "", ...wrapPreview(text, width, height - 2).map((line) => color(THEME.muted, line))];
   }
-  const inputRows = Math.max(2, Math.floor((height - 6) * 0.4));
-  const outputRows = Math.max(2, height - 6 - inputRows);
+  const { inputRows, outputRows } = previewRowCounts(height);
   lines.push(color(THEME.primary, "마지막 입력"));
   lines.push(...wrapPreview(preview.input || "최근 조회 범위에 입력이 없습니다.", width, inputRows));
-  const output = previewWindow(preview.output || "최근 조회 범위에 응답이 없습니다.", width, outputRows, outputOffset);
-  const outputHeading = output.maxOffset > 0
+  const output = outputRows ? previewWindow(preview.output || "최근 조회 범위에 응답이 없습니다.", width, outputRows, outputOffset) : null;
+  const outputHeading = output?.maxOffset > 0
     ? `마지막 응답 (이전 작업 포함) · ${output.offset + 1}-${Math.min(output.offset + outputRows, output.totalLines)}/${output.totalLines}`
     : "마지막 응답 (이전 작업 포함)";
-  lines.push("", color(THEME.primary, fit(outputHeading, width)));
-  lines.push(...output.lines);
+  lines.push("", color(THEME.primary, fit(outputHeading, width)), ...(output?.lines ?? []));
   const checked = new Date(preview.observedAt ?? preview.checkedAt).toLocaleTimeString();
   lines.push("", color(preview.error ? THEME.warning : THEME.muted,
     fit(preview.error ? `${preview.error} · 이전 조회 ${checked}` : `${preview.limited ? "최근 일부 · " : ""}조회 ${checked}`, width)));
   return lines;
 }
 
-export function buildOverviewFrame({ sessions, viewMode = "tree", hostLabel = null, pcTabs = null, collapsed = new Set(), query = "", nodes = viewMode === "status" ? groupOverviewStatus(buildOverviewTree(sessions)) : buildOverviewTree(sessions, { collapsed, query }), selected = 0, width = 100, height = 30, warnings = [], provider = null, providerUsage = {}, notice = "", newTask = null, renameTask = null, preview = null, previewOutputOffset = 0, nativeHint = nativeReturnHint(null), codexExecutionMode = CODEX_EXECUTION_MODES.DEFAULT, providerSettings = defaultProviderExecutionSettings(), settingsPanel = null, now = Date.now(), statusChanges = new Map(), recentChange = null }) {
-  if (settingsPanel) return buildSettingsFrame({ settingsPanel, hostLabel, width, height, notice });
+function sessionContext(node, hostLabel, fullPath = false) {
+  const cwd = node?.cwd ?? sessionWorkspace(node?.session ?? {});
+  return `${node?.host?.name ?? node?.session?.hostName ?? hostLabel ?? "현재 PC"} / ${fullPath ? cwd : path.basename(cwd) || cwd}`;
+}
+
+function overviewLayout({ width, height, selectedNode, viewMode, hostLabel, hasUsage, pcTabs, newTask, renameTask }) {
   const usableWidth = Math.max(1, width - 4);
   const split = hasOverviewPreview(width, height);
   const listWidth = split ? Math.floor(usableWidth * 0.6) : usableWidth;
-  const usageLabels = [
+  const wide = listWidth >= 64;
+  const identityLines = !newTask && !renameTask && selectedNode?.session
+    ? [...(viewMode === "status" && !wide ? [fit(sessionContext(selectedNode, hostLabel, true), usableWidth)] : []),
+      ...wrapPreviewLines(safeText(selectedNode.session.id), usableWidth)] : [];
+  const editorHeight = !newTask || newTask.cwdEdit ? 1 : Math.min(5, String(newTask.prompt).split("\n").length);
+  const headerRows = 3 + Number(Boolean(hasUsage)) + Number(Boolean(pcTabs));
+  const footerRows = newTask ? 4 + editorHeight : renameTask ? 4 : (wide ? 3 : 4) + 3 + identityLines.length;
+  const visibleRows = Math.max(1, height - headerRows - footerRows);
+  return { usableWidth, split, listWidth, wide, identityLines, visibleRows, footerRows, rightWidth: usableWidth - listWidth - 3 };
+}
+
+function overviewUsageLabels(providerUsage) {
+  return [
     { text: formatClaudeUsage(providerUsage.claude), color: THEME.claude },
     { text: formatCodexUsage(providerUsage.codex), color: THEME.codex },
   ].filter(({ text }) => text);
-  const editorHeight = newTask ? Math.min(5, String(newTask.prompt).split("\n").length) : 1;
+}
+
+export function buildOverviewFrame({ sessions, viewMode = "tree", hostLabel = null, pcTabs = null, collapsed = new Set(), query = "", nodes = viewMode === "status" ? groupOverviewStatus(buildOverviewTree(sessions)) : buildOverviewTree(sessions, { collapsed, query }), selected = 0, width = 100, height = 30, warnings = [], provider = null, providerUsage = {}, notice = "", newTask = null, renameTask = null, preview = null, previewOutputOffset = 0, nativeHint = nativeReturnHint(null), codexExecutionMode = CODEX_EXECUTION_MODES.DEFAULT, providerSettings = defaultProviderExecutionSettings(), settingsPanel = null, now = Date.now(), statusChanges = new Map(), recentChange = null }) {
+  if (settingsPanel) return buildSettingsFrame({ settingsPanel, hostLabel, width, height, notice });
+  const usageLabels = overviewUsageLabels(providerUsage);
   const safeSelected = Math.max(0, Math.min(selected, Math.max(0, nodes.length - 1)));
-  const selectedSession = nodes[safeSelected]?.session;
-  const context = (node, fullPath = false) => {
-    const cwd = node?.cwd ?? sessionWorkspace(node?.session ?? {});
-    return `${node?.host?.name ?? node?.session?.hostName ?? hostLabel ?? "현재 PC"} / ${fullPath ? cwd : path.basename(cwd) || cwd}`;
-  };
-  const identityLines = !newTask && !renameTask && selectedSession
-    ? [...(viewMode === "status" && listWidth < 64 ? [fit(context(nodes[safeSelected], true), usableWidth)] : []), ...wrapPreviewLines(safeText(selectedSession.id), usableWidth)] : [];
-  const visibleRows = Math.max(1, height - (usageLabels.length ? 11 : 10) - (pcTabs ? 1 : 0) - identityLines.length - (newTask ? editorHeight + 3 : 0));
+  const { usableWidth, split, listWidth, wide, identityLines, visibleRows, footerRows, rightWidth } = overviewLayout({
+    width, height, selectedNode: nodes[safeSelected], viewMode, hostLabel, hasUsage: usageLabels.length, pcTabs, newTask, renameTask,
+  });
   const offset = Math.max(0, Math.min(safeSelected - Math.floor(visibleRows / 2), Math.max(0, nodes.length - visibleRows)));
-  const wide = listWidth >= 64;
   const contextWidth = viewMode === "status" && wide ? Math.min(32, Math.floor(listWidth * 0.32)) : 0;
   const nameWidth = viewMode === "status" ? Math.max(1, listWidth - 14 - (contextWidth ? contextWidth + 3 : 0))
     : wide ? Math.max(12, listWidth - 31) : Math.max(1, listWidth - 22);
@@ -637,7 +649,7 @@ export function buildOverviewFrame({ sessions, viewMode = "tree", hostLabel = nu
   const viewTabs = usableWidth < 32
     ? color(THEME.tabActive, fit(`${viewMode === "tree" ? "[폴더 트리]" : "[상태별]"} Alt+V`, usableWidth))
     : `${color(viewMode === "tree" ? THEME.tabActive : THEME.muted, viewMode === "tree" ? " [폴더 트리] " : " 폴더 트리 ")} ${color(viewMode === "status" ? THEME.tabActive : THEME.muted, viewMode === "status" ? " [상태별] " : " 상태별 ")} ${color(THEME.muted, "Alt+V")}`;
-  const titleWidth = Math.max(0, usableWidth - widthOf(stripVTControlCharacters(viewTabs)) - 2);
+  const titleWidth = Math.max(0, usableWidth - widthOf(viewTabs) - 2);
   lines.push(`  ${color(THEME.title, fit(hostLabel ? `PC: ${hostLabel} · ${title}` : title, titleWidth))}${titleWidth ? "  " : ""}${viewTabs}`);
   if (pcTabs) {
     const labels = pcTabs.items.map(host => ({ id: host.id, text: host.id === pcTabs.selectedId ? `[${safeText(host.name)}]` : safeText(host.name) }));
@@ -722,17 +734,16 @@ export function buildOverviewFrame({ sessions, viewMode = "tree", hostLabel = nu
     const nameCell = fit(displayName, nameWidth - (showLabel ? labelWidth : 0));
     const rowStart = `${marker}   ${color(changed ? THEME.changed : statusColor, symbol)} ${idCell}${color(providerColor, providerName)}${wide || viewMode === "status" ? "  " : " "}${changed ? color(THEME.changed, nameCell) : nameCell}`;
     const row = viewMode === "status"
-      ? `${rowStart}${contextWidth ? ` │ ${color(THEME.muted, fit(context(node), contextWidth))}` : ""}`
+      ? `${rowStart}${contextWidth ? ` │ ${color(THEME.muted, fit(sessionContext(node, hostLabel), contextWidth))}` : ""}`
       : `${rowStart}${wide ? "  " : " "}${color(statusColor, fit(status, wide ? 11 : 8))}`;
     lines.push(active ? `${ESC}${THEME.selected}m${row}${RESET}` : row);
   }
   if (split) {
-    const rightWidth = usableWidth - listWidth - 3;
     const right = previewLines(nodes[safeSelected]?.session, preview, rightWidth, visibleRows, previewOutputOffset);
     const left = lines.splice(bodyStart);
     for (let row = 0; row < visibleRows; row++) {
       const content = left[row] ?? "";
-      const padding = " ".repeat(Math.max(0, listWidth - widthOf(stripVTControlCharacters(content))));
+      const padding = " ".repeat(Math.max(0, listWidth - widthOf(content)));
       lines.push(`  ${content}${padding}${color(THEME.divider, " │ ")}${right[row] ?? ""}`);
     }
   }
@@ -741,7 +752,7 @@ export function buildOverviewFrame({ sessions, viewMode = "tree", hostLabel = nu
     // width on Alt+D next to Alt+N instead.
     ? ["Tab PC  Shift+Tab 제공자  Alt+P 연결  Enter 열기  F4 재접속  Shift+↑↓ 순서", "F2 이름 변경  Alt+N 새 세션  Alt+D 기본값  Alt+Y Codex 실행  Alt+R 갱신  Alt+X 보관  Alt+Q 나가기  PgUp/PgDn 응답", "F3 과거 대화  F5 Claude CLI 최신 버전 재시작"]
     : ["↑↓ 이동  Enter 열기  F4 재접속  Alt+Q 종료", "Tab PC  Shift+Tab 필터  Alt+P 연결", "Alt+D 기본값  Alt+S 설정  Alt+Y 실행  Alt+R 갱신  Alt+X 보관", "F3 과거 대화  F5 Claude CLI 재시작"];
-  while (lines.length < height - helpLines.length - (newTask || renameTask ? 4 : 3 + identityLines.length) - (newTask ? editorHeight + 1 : 0)) lines.push("");
+  while (lines.length < height - footerRows) lines.push("");
   if (newTask) {
     const providerName = newTask.provider === "claude" ? "CLAUDE" : "CODEX";
     const providerSymbol = newTask.provider === "claude" ? "◆" : "■";
@@ -931,14 +942,15 @@ export async function runOverview({
   let lastContentKey = null;
   let lastContentOffset = 0;
   let restoringSelection = null;
-  let restoredOffset = 0;
+  let restoredOffset = null;
+  let savedPreviewOutputOffset = 0;
   if (navigationStore) {
     try {
       const saved = navigationStore.load();
       if (saved) {
         for (const folder of saved.collapsed) collapsed.add(folder);
         query = saved.query; provider = saved.provider;
-        restoringSelection = saved.selectedKey; restoredOffset = saved.previewOutputOffset; lastContentOffset = saved.previewOutputOffset;
+        restoringSelection = saved.selectedKey; savedPreviewOutputOffset = saved.previewOutputOffset ?? 0;
       }
     } catch (error) { notice = `이전 탐색 위치를 읽지 못했습니다: ${error.message}`; }
   }
@@ -948,10 +960,10 @@ export async function runOverview({
     catch (error) { errorOutput.write(`Dock 탐색 위치 저장 실패: ${error.message}\n`); }
   };
   const reloadIfReady = async () => {
-    if (!runningRelease.root || !workspace.reloadOverview || reloading || closed || busy || nativeOpen || newTask || renameTask || settingsPanel || searching || globalSearching || updating) return;
+    if (!runningRelease.root || !workspace.reloadOverview || reloading || closed || busy || nativeOpen || newTask || renameTask || settingsPanel || searching || globalSearching || hostConnection || updating) return;
     try {
       if (workspace.shouldRefreshOverview && !await workspace.shouldRefreshOverview()) return;
-      if (closed || busy || nativeOpen || newTask || renameTask || settingsPanel || searching || globalSearching || updating) return;
+      if (closed || reloading || busy || nativeOpen || newTask || renameTask || settingsPanel || searching || globalSearching || hostConnection || updating) return;
       const installed = readRelease();
       if (!installed.installedRevision || installed.installedRevision === runningRelease.runningRevision) return;
       reloading = true;
@@ -960,7 +972,7 @@ export async function runOverview({
       if (result?.deferred) reloading = false;
     } catch (error) { notice = `새 버전 화면 적용 실패: ${error.message}`; reloading = false; render(); }
   };
-  const archivedSessionIds = new Set();
+  const archivedSessions = new Map();
   const previewReader = new SessionPreview({
     read: (session, options) => bridge.preview(session, options),
     visible: async () => !closed && !busy && !nativeOpen && (!workspace.shouldRefreshOverview || await workspace.shouldRefreshOverview()),
@@ -976,6 +988,7 @@ export async function runOverview({
     const sessions = observedSessions().filter(session => !integrated || !pcFilter || (session.hostId ?? globalDock.config.local.id) === pcFilter);
     return selectOverviewSessions(sessions, { query, provider });
   };
+  const visibleProviderUsage = () => integrated && pcFilter && pcFilter !== globalDock.config.local.id ? {} : providerUsage;
   const visibleHosts = () => globalDock.rows(allSessions, warnings, localObserved).filter(row => `${row.name} ${row.id}`.toLowerCase().includes(globalQuery.toLowerCase()));
   const refreshHosts = async ({ force = false } = {}) => {
     if (closed || busy || nativeOpen || (!globalVisible && !integrated)) return;
@@ -998,6 +1011,7 @@ export async function runOverview({
   const reconcileSelection = (nodes) => {
     if (restoringSelection && nodes.some(node => node.key === restoringSelection)) {
       selectedKey = restoringSelection;
+      restoredOffset = savedPreviewOutputOffset;
       restoringSelection = null;
     }
     const keyedIndex = selectedKey === null ? -1 : nodes.findIndex((node) => node.key === selectedKey);
@@ -1065,14 +1079,15 @@ export async function runOverview({
     const sessions = visibleSessions();
     const nodes = tree(sessions);
     reconcileSelection(nodes);
-    const previewSession = hasOverviewPreview(outputStream.columns || 100, outputStream.rows || 30) && !busy && !newTask && !renameTask
+    const previewSession = hasOverviewPreview(outputStream.columns || 100, outputStream.rows || 30) && !busy && !newTask && !renameTask && !settingsPanel
       ? nodes[selected]?.session : null;
-    const nextPreviewSessionKey = previewSession ? `${previewSession.hostId ?? ''}\u0000${previewSession.id}\u0000${previewSession.cwd}` : null;
-    if (nextPreviewSessionKey !== previewOutputSessionKey) {
+    const selectedSession = nodes[selected]?.session;
+    const nextPreviewSessionKey = selectedSession ? `${selectedSession.hostId ?? ''}\u0000${selectedSession.id}\u0000${selectedSession.cwd}` : null;
+    if (nextPreviewSessionKey !== previewOutputSessionKey || restoredOffset !== null) {
       if (previewOutputSessionKey && !nextPreviewSessionKey) lastContentOffset = previewOutputOffset;
       previewOutputSessionKey = nextPreviewSessionKey;
-      previewOutputOffset = restoredOffset;
-      restoredOffset = 0;
+      previewOutputOffset = restoredOffset ?? 0;
+      restoredOffset = null;
       if (nextPreviewSessionKey) lastContentOffset = previewOutputOffset;
     }
     if (!animationFrame) previewReader.select(typeof bridge.preview === "function" && !previewSession?.hostId ? previewSession : null);
@@ -1096,7 +1111,7 @@ export async function runOverview({
         ...warnings,
       ],
       provider,
-      providerUsage: integrated && pcFilter && pcFilter !== globalDock.config.local.id ? {} : providerUsage,
+      providerUsage: visibleProviderUsage(),
       notice,
       newTask,
       renameTask,
@@ -1119,18 +1134,14 @@ export async function runOverview({
     const session = nodes[selected]?.session;
     const preview = previewReader.snapshot(session);
     if (!session || !preview || preview.state !== "ready") return false;
-    const usableWidth = Math.max(1, width - 4);
-    const listWidth = Math.floor(usableWidth * 0.6);
-    const rightWidth = usableWidth - listWidth - 3;
-    const usageLabels = [formatClaudeUsage(providerUsage.claude), formatCodexUsage(providerUsage.codex)].filter(Boolean);
-    const visibleRows = Math.max(1, height - (usageLabels.length ? 11 : 10));
-    const inputRows = Math.max(2, Math.floor((visibleRows - 6) * 0.4));
-    const outputRows = Math.max(2, visibleRows - 6 - inputRows);
+    const { rightWidth, visibleRows } = overviewLayout({
+      width, height, selectedNode: nodes[selected], viewMode,
+      hasUsage: overviewUsageLabels(visibleProviderUsage()).length, pcTabs: integrated || remoteHost,
+    });
+    const { outputRows } = previewRowCounts(visibleRows);
+    if (!outputRows) return false;
     const current = previewWindow(preview.output || "최근 조회 범위에 응답이 없습니다.", rightWidth, outputRows, previewOutputOffset);
-    const step = outputRows;
-    if (direction === "top") previewOutputOffset = 0;
-    else if (direction === "bottom") previewOutputOffset = current.maxOffset;
-    else previewOutputOffset = Math.max(0, Math.min(current.offset + direction * step, current.maxOffset));
+    previewOutputOffset = Math.max(0, Math.min(current.offset + direction * outputRows, current.maxOffset));
     lastContentOffset = previewOutputOffset;
     render();
     return true;
@@ -1258,9 +1269,19 @@ export async function runOverview({
       });
       if (closed || nativeOpen || generation !== state.generation) return;
       localObserved = true;
+      for (const [id, archived] of archivedSessions) {
+        const healthy = (!providerName || providerName === archived.provider)
+          && (!discovered.availableProviders || discovered.availableProviders.includes(archived.provider))
+          && !discovered.warnings.some(warning => warning.provider === archived.provider);
+        if (!healthy) continue;
+        const current = discovered.sessions.find(session => session.id === id);
+        const restarted = archived.kind === "interactive" && current?.kind === "interactive"
+          && Number.isSafeInteger(current.pid) && current.pid !== archived.pid;
+        if (!current || restarted) archivedSessions.delete(id);
+      }
       const snapshot = reconcileDiscoveredSessions(
-        allSessions.filter((session) => !archivedSessionIds.has(session.id)),
-        { ...discovered, sessions: discovered.sessions.filter((session) => !archivedSessionIds.has(session.id)) },
+        allSessions,
+        { ...discovered, sessions: discovered.sessions.filter(session => !archivedSessions.has(session.id)) },
         missingSessionCounts,
       );
       missingSessionCounts = snapshot.missingCounts;
@@ -1451,7 +1472,9 @@ export async function runOverview({
         await bridge.archive(target.id, scope);
         if (closed) return;
         archived = true;
-        archivedSessionIds.add(target.id);
+        archivedSessions.set(target.id, target);
+        const state = refreshStates.get(target.provider) ?? refreshStates.get(undefined);
+        if (state) state.generation++;
         allSessions = allSessions.filter((session) => session.id !== target.id);
         selectedKey = null;
         notice = terminating ? `${target.name} Claude CLI를 종료했습니다. 대화 로그는 유지됩니다.` : `${target.name} 세션을 보관했습니다. 대화 로그는 유지됩니다.`;
@@ -1521,9 +1544,14 @@ export async function runOverview({
   const insertAtCursor = (value, cursor, inserted) => {
     if (!inserted) return { value, cursor };
     const cells = graphemes(value);
-    const added = graphemes(inserted);
-    cells.splice(cursor, 0, ...added);
-    return { value: cells.join(""), cursor: cursor + added.length };
+    const before = cells.slice(0, cursor).join("") + inserted;
+    return { value: before + cells.slice(cursor).join(""), cursor: graphemes(before).length };
+  };
+
+  const editorText = (text, key) => {
+    if (key.ctrl || key.meta || key.code) return "";
+    const value = text || key.sequence || "";
+    return /[\u0000-\u001f\u007f-\u009f]/.test(value) ? "" : value;
   };
 
   const startPaste = () => {
@@ -1765,12 +1793,11 @@ export async function runOverview({
         cells.splice(renameTask.cursor, 1);
         renameTask = { ...renameTask, name: cells.join(""), error: "" };
       } else if (key.ctrl && key.name === "u") renameTask = { ...renameTask, name: "", cursor: 0, error: "" };
-      else if (!key.ctrl && !key.meta) {
-        const inserted = String(key.sequence ?? text ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
+      else {
+        const inserted = editorText(text, key);
         if (inserted) {
-          const added = graphemes(inserted);
-          cells.splice(renameTask.cursor, 0, ...added);
-          renameTask = { ...renameTask, name: cells.join(""), cursor: renameTask.cursor + added.length, error: "" };
+          const next = insertAtCursor(renameTask.name, renameTask.cursor, inserted);
+          renameTask = { ...renameTask, name: next.value, cursor: next.cursor, error: "" };
         }
       }
       render();
@@ -1832,12 +1859,11 @@ export async function runOverview({
           cells.splice(edit.cursor, 1);
           newTask.cwdEdit = { value: cells.join(""), cursor: edit.cursor, error: "" };
         } else if (key.ctrl && key.name === "u") newTask.cwdEdit = { value: "", cursor: 0, error: "" };
-        else if (!key.ctrl && !key.meta) {
-          const inserted = String(key.sequence ?? text ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
+        else {
+          const inserted = editorText(text, key);
           if (inserted) {
-            const added = graphemes(inserted);
-            cells.splice(edit.cursor, 0, ...added);
-            newTask.cwdEdit = { value: cells.join(""), cursor: edit.cursor + added.length, error: "" };
+            const next = insertAtCursor(edit.value, edit.cursor, inserted);
+            newTask.cwdEdit = { ...next, error: "" };
           }
         }
         render();
@@ -1869,12 +1895,11 @@ export async function runOverview({
         cells.splice(newTask.cursor, 1);
         newTask = { ...newTask, prompt: cells.join(""), error: "" };
       } else if (key.ctrl && key.name === "u") newTask = { ...newTask, prompt: "", cursor: 0, error: "" };
-      else if (!key.ctrl && !key.meta) {
-        const inserted = String(key.sequence ?? text ?? "").replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
+      else {
+        const inserted = editorText(text, key);
         if (inserted) {
-          const added = graphemes(inserted);
-          cells.splice(newTask.cursor, 0, ...added);
-          newTask = { ...newTask, prompt: cells.join(""), cursor: newTask.cursor + added.length, error: "" };
+          const next = insertAtCursor(newTask.prompt, newTask.cursor, inserted);
+          newTask = { ...newTask, prompt: next.value, cursor: next.cursor, error: "" };
         }
       }
       if (!newTask?.cwdEdit && !newTask?.cwdPicker) refreshNewTaskRouting();
