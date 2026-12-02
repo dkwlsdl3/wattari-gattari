@@ -46,6 +46,23 @@ test('skill plans keep their identity and revision across updates, and reject in
   assert.equal(f.store.read(work.id).plan.revision, 2);
 });
 
+test('reconciling a pending native message keeps a plan saved since the prior scan', async t => {
+  const f = await fixture(t);
+  const work = f.store.create({ id: crypto.randomUUID(), instruction: f.messages[0].text }, f.session);
+  f.store.submitted(work.id, f.session.id);
+  const list = f.store.list.bind(f.store);
+  const independent = new WorkStore(f.store.directory);
+  f.store.list = sessionId => {
+    const rows = list(sessionId);
+    f.store.list = list;
+    independent.plan(work.id, plan());
+    return rows;
+  };
+  const [resolved] = f.store.reconcile(f.session.id, f.messages);
+  assert.equal(resolved.messageId, f.messages[0].id);
+  assert.equal(independent.read(work.id).plan.revision, 1);
+});
+
 test('public plan CLI reads native IDs and records the skill plan without running a model, a duplicate workflow or native input', async t => {
   const f = await fixture(t), stdout = output(), stderr = output();
   const options = { bridge: f.bridge, workStore: f.store, stdout, stderr, workflowRuntime: () => { throw Error('Unexpected duplicate workflow'); } };
@@ -137,7 +154,7 @@ test('plan --execute hands the exact registered graph to one durable launch and 
   assert.equal(runStore.read(result.launch.runId).revision,oldRevision);
   const lockFile = path.join(f.store.directory,`${result.workId}.json.plan-lock`);
   await fs.writeFile(lockFile,'busy',{flag:'wx'});
-  assert.throws(()=>f.store.plan(result.workId,replan),{status:409});
+  assert.equal(f.store.plan(result.workId,replan).plan.revision, 2);
   await fs.unlink(lockFile);
   const second = f.store.read(result.workId).launches[1].runId;
   runStore.event(second,{type:'phase',eventId:crypto.randomUUID(),nodeId:runStore.read(second).nodes[0].id,state:'interrupted'});

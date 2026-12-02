@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { nativeSpanIdentity } from './native-execution.mjs';
+import { mergeHistoryMessages } from './session-history.mjs';
 import { claudeArguments } from './workflow-runtime.mjs';
 import { codexArguments, codexResult } from './workflow-provider.mjs';
 import { durableProcess, readJson } from './workflow-recovery.mjs';
@@ -44,7 +45,7 @@ export async function workSources(bridge, session, messageId, execution, instruc
   const deadline = Date.now() + 10000;
   for (let page = 0; page < 64 && Date.now() < deadline; page++) {
     const result = await bridge.history(session, { activities: true, ...(cursor ? { cursor } : {}) });
-    const merged = new Map([...result.messages, ...messages].map(row => [row.id, row])); messages = [...merged.values()];
+    messages = mergeHistoryMessages(result.messages, messages);
     limited ||= Boolean(result.skipped);
     if (messages.some(row => row.id === messageId) || !result.nextCursor || result.nextCursor === cursor) break;
     cursor = result.nextCursor;
