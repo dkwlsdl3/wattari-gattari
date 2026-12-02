@@ -25,6 +25,8 @@ import { claudeConversationRecord, codexConversationItem } from "./session-histo
 import { WagaSettingsStore } from "./waga-settings.mjs";
 import { WebAppearanceStore } from "./web-appearance-store.mjs";
 import { spanChanges } from "./web/executions.mjs";
+import { GlobalDock } from "./global-dock.mjs";
+import { loadHosts, queryHost, queryHostHistory, remoteCommand } from "./global-hosts.mjs";
 
 const ASSETS = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
@@ -183,6 +185,7 @@ function publicSession(session) {
 // Native providers own sessions and decisions; the web attaches their frontend.
 export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, port = 4317, appearanceStore = new WebAppearanceStore(),
   token = crypto.randomBytes(32).toString("hex"), now = Date.now, settingsStore = new WagaSettingsStore(), workflowStore = new WorkflowStore(), executionStore = new ExecutionStore(), runStore = new RunStore(), workStore = new WorkStore(), orderStore = new DockOrderStore(), launch = launchWorkflow, running = workflowRunning, assistant = new WorkAssistant({ store: workStore }), terminalFactory,
+  readHosts = loadHosts, remoteQuery = queryHost, remoteHistory = queryHostHistory,
   attachmentsDirectory = path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state"), "wattari-gattari", "attachments") } = {}) {
   if (!bridge) throw new TypeError("A session bridge is required");
   const assets = new Map(await Promise.all([...ASSETS].map(async ([route, [file, type]]) =>
@@ -195,6 +198,17 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
   };
   let snapshot = null, discovering = null, readingRequests = null, requestsSnapshot = null;
   let active = 0, closing = false, closed = null;
+  let globalDock, nextHostsRefresh = 0;
+  async function connectedHosts() {
+    if (!globalDock || now() >= nextHostsRefresh) {
+      const config = readHosts();
+      if (!globalDock) globalDock = new GlobalDock(config, { query: remoteQuery });
+      else globalDock.config = config;
+      nextHostsRefresh = now() + 10_000;
+      await globalDock.refresh();
+    } else if (globalDock.pending) await globalDock.pending;
+    return globalDock.rows();
+  }
   const noteAttention = (session, rows) => {
     const latestInput = rows.findLastIndex(row => row.role === "user");
     const result = rows.slice(latestInput + 1).findLast(row => row.id && (row.role === "assistant" || row.role === "activity" && row.state === "error"));
@@ -277,6 +291,38 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
           const input = await body(request, 8192);
           json(response, 200, { appearance: appearanceStore.save(input, { importLegacy: input.importLegacy === true }) }); return;
         }
+      }
+      if (request.method === "GET" && url.pathname === "/api/hosts") {
+        const [local, ...remote] = await connectedHosts();
+        json(response, 200, { local: { id: local.id, name: local.name }, hosts: remote.map(host => ({
+          id: host.id, name: host.name, status: host.status, updatedAt: host.updatedAt,
+          sessions: (host.summary?.sessions ?? []).map(session => ({
+            ...publicSession(session), id: `${host.id}/${session.id}`, nativeSessionId: session.id, hostId: host.id, hostName: host.name,
+            status: ["available", "partial"].includes(host.status) ? session.status : "unavailable", canControl: false,
+            hostReachable: ["available", "partial"].includes(host.status), webHistory: host.summary.webHistory === true,
+            canConnect: ["available", "partial"].includes(host.status) && host.summary.openSession === true,
+          })),
+        })) }); return;
+      }
+      const remote = /^\/api\/hosts\/([^/]+)\/sessions\/([^/]+)\/(messages|connection)$/.exec(url.pathname);
+      if (remote) {
+        const hostId = decodeURIComponent(remote[1]), sessionId = decodeURIComponent(remote[2]);
+        const host = (await connectedHosts()).find(row => !row.local && row.id === hostId);
+        if (!host?.summary?.sessions.some(row => row.id === sessionId)) throw fail(404, "등록된 PC에서 세션을 찾을 수 없습니다.");
+        if (!["available", "partial"].includes(host.status)) throw fail(503, "원격 PC의 연결을 확인해 주세요.");
+        if (request.method === "POST" && remote[3] === "connection") {
+          if (!host.summary.openSession) throw fail(409, "이 PC의 Waga는 세션 직접 연결을 지원하지 않습니다.");
+          json(response, 200, remoteCommand(host, { interactive: true, sessionId })); return;
+        }
+        if (request.method === "GET" && remote[3] === "messages") {
+          if (!host.summary.webHistory) throw fail(409, "이 PC의 Waga는 웹 대화 조회를 지원하지 않습니다.");
+          const cursor = url.searchParams.get("cursor");
+          if (cursor !== null && (!cursor || cursor.length > 4096)) throw fail(400, "잘못된 대화 위치입니다.");
+          try { json(response, 200, await remoteHistory(host, sessionId, { cursor })); }
+          catch { throw fail(502, "원격 대화를 읽지 못했습니다. PC의 Waga 연결 상태를 확인해 주세요."); }
+          return;
+        }
+        throw fail(405, "허용되지 않은 원격 요청입니다.");
       }
       const scopeId = url.searchParams.get("session");
       const scopeSession = scopeId ? (await discover()).sessions.find(row => row.id === scopeId) : null;

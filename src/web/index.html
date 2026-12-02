@@ -26,6 +26,10 @@
         <button type="button" data-view="status" aria-pressed="false">상태별</button>
         <kbd aria-hidden="true">Alt+V</kbd>
       </div>
+      <div id="host-view" hidden>
+        <select id="host-picker" aria-label="PC 보기"></select>
+        <p id="host-status" class="muted" role="status" hidden></p>
+      </div>
       <input id="session-search" type="search" placeholder="세션 검색" aria-label="세션 검색">
       <div id="session-filters" aria-label="상태 필터"><button data-filter="all" aria-pressed="true">전체</button><button data-filter="needs-input" aria-pressed="false">입력 대기</button><button data-filter="working" aria-pressed="false">작업 중</button></div>
       <nav id="session-list" aria-label="세션 목록"></nav>

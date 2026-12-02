@@ -101,6 +101,25 @@ test('host status exposes release information even when no provider can be disco
   assert.ok(Array.isArray(status.release.docks));
   assert.equal(status.renameSession, true);
   assert.equal(status.codexHistory, true);
+  assert.equal(status.webHistory, true);
+});
+
+test("history reads the exact native session and forwards the opaque cursor", async () => {
+  const wanted = { id: "codex:exact", name: "Same name" };
+  const other = { id: "codex:other", name: wanted.name };
+  const page = { messages: [{ id: "answer", role: "assistant", text: "answer" }], nextCursor: "next" };
+  const stdout = output(), stderr = output();
+  const bridge = {
+    discover: async () => ({ sessions: [other, wanted] }),
+    history: async (session, options) => {
+      assert.equal(session, wanted);
+      assert.deepEqual(options, { cursor: "opaque", activities: true });
+      return page;
+    },
+  };
+  assert.equal(await runCli(["history", wanted.id, "--cursor", "opaque"], { bridge, stdout, stderr }), 0);
+  assert.deepEqual(JSON.parse(stdout.value), { ...page, sessionId: wanted.id });
+  assert.equal(await runCli(["history", "codex:missing"], { bridge, stdout: output(), stderr }), 1);
 });
 
 test("CLI errors and JSON replies preserve exit codes and stdout/stderr separation", async () => {

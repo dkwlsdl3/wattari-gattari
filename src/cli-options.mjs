@@ -1,4 +1,4 @@
-const COMMANDS = new Set(["update", "host-status", "plan", "run", "serve", "list", "agents", "send", "ask", "result", "open", "overview", "tmux-agents-view", "doctor", "help"]);
+const COMMANDS = new Set(["update", "host-status", "history", "plan", "run", "serve", "list", "agents", "send", "ask", "result", "open", "overview", "tmux-agents-view", "doctor", "help"]);
 const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60 * 1_000;
 const DEFAULT_REPLY_TIMEOUT_MS = 3 * 60 * 1_000;
 
@@ -30,7 +30,7 @@ export function parseCliArgs(args) {
     if (arg === '--execute') { options.execute = true; continue; }
     if (arg === "--until-idle") { options.untilIdle = true; continue; }
     if (arg === "--notify-origin") { options.notifyOrigin = true; continue; }
-    if (["--source", "--host", "--hosts", "--resume", "--port", "--cwd", "--provider", "--backend", "--timeout", "--wait-timeout", "--reply-timeout"].includes(arg)) {
+    if (["--source", "--host", "--hosts", "--resume", "--port", "--cwd", "--provider", "--backend", "--timeout", "--wait-timeout", "--reply-timeout", "--cursor"].includes(arg)) {
       const value = args[++index];
       if (!value) throw invalid(`${arg} requires a value`);
       if (arg === "--host") options.host = value;
@@ -43,6 +43,7 @@ export function parseCliArgs(args) {
         options.hosts = value;
       }
       if (arg === "--resume") options.resume = value;
+      if (arg === "--cursor") options.cursor = value;
       if (arg === "--cwd") options.cwd = value;
       if (arg === "--provider") options.provider = value;
       if (arg === "--backend") options.backend = value;
@@ -84,7 +85,11 @@ export function parseCliArgs(args) {
   if (options.notifyOrigin && options.command !== "ask") throw invalid("--notify-origin is only valid for ask");
   if (options.resume && options.command !== "run") throw invalid("--resume is only valid for run");
   if (options.execute && options.command !== 'plan') throw invalid('--execute is only valid for plan');
-  if (options.command === 'plan') {
+  if (options.cursor && (options.command !== "history" || options.cursor.length > 4096)) throw invalid("--cursor requires history and an opaque cursor of at most 4096 characters");
+  if (options.command === "history") {
+    options.target = positional.shift();
+    if (!/^(claude|codex):[^\s\x00-\x1f\x7f]{1,256}$/.test(options.target ?? "") || positional.length) throw invalid("history requires a full provider-prefixed session ID");
+  } else if (options.command === 'plan') {
     options.target = positional.shift(); options.manifest = positional.shift();
     if (!/^(claude|codex):.+$/.test(options.target ?? '') || positional.length) throw invalid('plan requires a full provider-prefixed session ID and an optional plan JSON file');
     if (options.execute && !options.manifest) throw invalid('--execute requires a plan JSON file');

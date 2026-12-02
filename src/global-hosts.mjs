@@ -96,11 +96,26 @@ export async function queryHost(host, { run = execute } = {}) {
   return data;
 }
 
+export async function queryHostHistory(host, sessionId, { cursor, run = execute } = {}) {
+  const args = ["history", sessionId, ...(cursor == null ? [] : ["--cursor", cursor])];
+  const spec = remoteCommand(host, { args });
+  const { stdout } = await run(spec.command, spec.args, { encoding: "utf8", timeout: 10_000, maxBuffer: 8 * 1024 * 1024, killSignal: "SIGKILL" });
+  const page = JSON.parse(stdout);
+  if (page?.sessionId !== sessionId || !Array.isArray(page.messages)
+    || (page.nextCursor != null && typeof page.nextCursor !== "string")
+    || page.messages.some(row => !row || typeof row.id !== "string" || !["user", "assistant", "activity", "hook"].includes(row.role)
+      || (row.role !== "activity" && typeof row.text !== "string")
+      || [row.text, row.output, row.tool, row.command].some(value => value != null && typeof value !== "string"))) {
+    throw invalid("Remote history returned a different session or invalid messages");
+  }
+  return page;
+}
+
 export function validateHostStatus(data) {
   if (data?.host !== undefined && !['pc', 'wsl', 'vm'].includes(data.host?.type)) throw invalid('Remote status returned invalid PC type');
   if (data?.release && ((data.release.installedRevision !== null && typeof data.release.installedRevision !== 'string')
     || !Array.isArray(data.release.docks) || data.release.docks.some(dock => !dock || (dock.revision !== null && typeof dock.revision !== 'string')))) throw invalid('Remote status returned invalid release information');
   if (!(data?.sessions === null && data?.release) && (!Array.isArray(data?.sessions) || data.sessions.some(s => !s || typeof s.id !== "string" || typeof s.cwd !== "string" || typeof s.name !== "string"))) throw invalid("Remote list returned invalid sessions");
   if (!Array.isArray(data.warnings ?? []) || data.warnings?.some(w => !w || typeof w.message !== "string")) throw invalid("Remote list returned invalid warnings");
-  return { sessions: data.sessions, warnings: data.warnings ?? [], ...(data.release ? { release: data.release } : {}), ...(data.host ? { host: data.host } : {}), ...(data.openSession === true ? { openSession: true } : {}), ...(data.createSession === true ? { createSession: true } : {}), ...(data.renameSession === true ? { renameSession: true } : {}), ...(data.claudeHistory === true ? { claudeHistory: true } : {}), ...(data.codexHistory === true ? { codexHistory: true } : {}), ...(data.claudeRestart === true ? { claudeRestart: true } : {}) };
+  return { sessions: data.sessions, warnings: data.warnings ?? [], ...(data.release ? { release: data.release } : {}), ...(data.host ? { host: data.host } : {}), ...(data.openSession === true ? { openSession: true } : {}), ...(data.createSession === true ? { createSession: true } : {}), ...(data.renameSession === true ? { renameSession: true } : {}), ...(data.claudeHistory === true ? { claudeHistory: true } : {}), ...(data.codexHistory === true ? { codexHistory: true } : {}), ...(data.claudeRestart === true ? { claudeRestart: true } : {}), ...(data.webHistory === true ? { webHistory: true } : {}) };
 }

@@ -43,6 +43,7 @@ function usage() {
     `${CLI_NAME} [--cwd PATH] [--backend auto|direct|tmux] [--hosts /absolute/hosts.json]`,
     "                                Open the unified global dock for all PCs. --cwd filters the local workspace.",
     `${CLI_NAME} list [--provider claude|codex] [--cwd PATH] [--json]`,
+    `${CLI_NAME} history <provider:session-id> [--cursor CURSOR]    Read an exact session as JSON`,
     `${CLI_NAME} run <workflow.json> [--resume RUN_ID]    Run isolated native work with checks and independent review`,
     `${CLI_NAME} plan <provider:session-id> [plan.json] [--execute] [--json]    Record a skill plan, or hand its execution to Waga with --execute`,
     `${CLI_NAME} serve [--port 4317] [--cwd PATH]    Open the local browser workspace`,
@@ -161,7 +162,7 @@ export async function runCli(args = process.argv.slice(2), {
     finally { process.removeListener("SIGINT", stop); process.removeListener("SIGTERM", stop); }
   }
   const nativeBridge = bridge === null;
-  bridge ??= defaultBridge({ autoStartDaemon: !['serve', 'plan', 'send', 'list', 'host-status'].includes(options.command) && !options.async });
+  bridge ??= defaultBridge({ autoStartDaemon: !['serve', 'plan', 'send', 'list', 'host-status', 'history'].includes(options.command) && !options.async });
   if (nativeBridge) delivery ??= new MessageDelivery({ store: new RequestStore(), bridge });
 
   const cwd = path.resolve(options.cwd ?? process.cwd());
@@ -236,12 +237,18 @@ export async function runCli(args = process.argv.slice(2), {
       const row = input.replanFrom ? await planRequest(`works/${work.id}?session=${encodeURIComponent(session.id)}`, { plan: input }, planUrl) : workStore.plan(work.id, input);
       const launch = options.execute ? await executePlan(row, planUrl) : undefined;
       stdout.write(`${JSON.stringify({ workId: row.id, messageId: row.messageId, plan: row.plan, ...(launch ? { launch } : {}) })}\n`);
+    } else if (options.command === "history") {
+      const { sessions } = await bridge.discover({ cwd: options.cwd ? cwd : undefined });
+      const session = sessions.find(row => row.id === options.target);
+      if (!session) throw Error("Exact native session not found");
+      const page = await bridge.history(session, { activities: true, cursor: options.cursor });
+      stdout.write(`${JSON.stringify({ ...page, sessionId: session.id })}\n`);
     } else if (options.command === 'host-status') {
       const release = await describeRelease();
       let data;
       try { data = await bridge.discover({}); }
       catch (error) { data = { sessions: null, warnings: [{ provider: 'waga', message: error.message }] }; }
-      stdout.write(`${JSON.stringify({ ...data, release, openSession: true, createSession: true, renameSession: true, claudeHistory: true, codexHistory: true, claudeRestart: true, host: { type: os.release().toLowerCase().includes('microsoft') ? 'wsl' : 'pc' } })}\n`);
+      stdout.write(`${JSON.stringify({ ...data, release, openSession: true, createSession: true, renameSession: true, claudeHistory: true, codexHistory: true, claudeRestart: true, webHistory: true, host: { type: os.release().toLowerCase().includes('microsoft') ? 'wsl' : 'pc' } })}\n`);
     }
     else if (options.command === "serve") return await web({ bridge, cwd, filterCwd: options.cwd ? cwd : undefined, port: options.port, output: stdout, orderStore });
     else if (options.command === "help") stdout.write(`${usage()}\n`);

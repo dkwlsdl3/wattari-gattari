@@ -660,6 +660,45 @@ test("web exposes dock usage labels and observation time without provider creden
   assert.ok(!JSON.stringify(data).includes("must-not-leak"));
 });
 
+test("web global sessions keep the owning PC even when native IDs and names match", async t => {
+  let now = 0, reachable = true;
+  const older = { id:"older", name:"Older PC", ssh:"user@older", command:"waga" };
+  const current = { id:"current", name:"Current PC", ssh:"user@current", command:"waga" };
+  const calls = [];
+  const message = { id:"answer", role:"assistant", text:"Current PC answer" };
+  const f = await fixture(t, {}, {
+    now: () => now,
+    readHosts: () => ({ local:{ id:"local", name:"Local PC" }, hosts:[older, current] }),
+    remoteQuery: async host => {
+      if (!reachable && host.id === current.id) throw Error("offline");
+      return { sessions:[session], warnings:[], openSession:true, webHistory:host.id === current.id };
+    },
+    remoteHistory: async (host, nativeId, options) => {
+      calls.push([host.id, nativeId, options.cursor]);
+      return { sessionId:nativeId, nextCursor:null, messages:[message] };
+    },
+  });
+  const route = id => `/api/hosts/${id}/sessions/${encodeURIComponent(session.id)}`;
+  assert.equal((await f.request("/api/hosts")).status, 401);
+  const { hosts } = await (await f.get("/api/hosts")).json();
+  assert.deepEqual(hosts.map(host => host.sessions[0].id), [`older/${session.id}`, `current/${session.id}`]);
+  assert.deepEqual(hosts.map(host => host.sessions[0].nativeSessionId), [session.id, session.id]);
+  assert.equal((await f.get(`${route("older")}/messages`)).status, 409);
+  assert.equal((await f.get(`${route("unknown")}/messages`)).status, 404);
+  const history = await (await f.get(`${route("current")}/messages?cursor=opaque`)).json();
+  assert.deepEqual(history.messages, [message]);
+  assert.deepEqual(calls, [["current", session.id, "opaque"]]);
+  const spec = await (await f.post(`${route("current")}/connection`, {})).json();
+  assert.equal(spec.command, "ssh");
+  assert.ok(spec.args.includes(current.ssh));
+  now += 10_001; reachable = false;
+  const disconnected = (await (await f.get("/api/hosts")).json()).hosts.find(host => host.id === current.id);
+  assert.equal(disconnected.status, "stale");
+  assert.equal(disconnected.updatedAt, hosts.find(host => host.id === current.id).updatedAt);
+  assert.equal(disconnected.sessions[0].status, "unavailable");
+  assert.equal((await f.get(`${route("current")}/messages`)).status, 503);
+});
+
 test("missing usage remains unknown instead of displaying an invented allowance", async t => {
   const f = await fixture(t);
   const data = await (await f.get("/api/sessions")).json();

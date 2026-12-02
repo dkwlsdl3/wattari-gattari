@@ -42,6 +42,9 @@ main{width:100%;flex:1;min-height:0;display:grid;grid-template-columns:290px min
 #session-view button{font-size:12px;padding:6px 9px;background:transparent}
 #session-view [aria-pressed=true]{background:var(--selected);border-color:var(--selected-line)}
 #session-view kbd{margin-left:auto;color:var(--muted);font-size:11px}
+#host-view{margin:0 6px}
+#host-picker{width:100%;padding:6px 9px}
+#host-status{margin:5px 0 0}
 #session-search{width:calc(100% - 12px);margin:0 6px}
 #session-filters{display:flex;gap:5px;padding:0 6px}#session-filters button{font-size:11px;padding:6px 9px;background:transparent}
 #session-filters [aria-pressed=true]{background:var(--selected);border-color:var(--selected-line);color:var(--accent)}

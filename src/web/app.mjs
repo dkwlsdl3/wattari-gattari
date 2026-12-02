@@ -11,6 +11,7 @@ const nativeStates = { "needs-input": "입력 대기", error: "오류", working:
 const sessionViewKey = "waga:session-view";
 const seenAttentionKey = "waga:seen-attention";
 let sessions = [], refreshing = false, ready = false;
+let remoteHosts = [], hostView = "", refreshingHosts = false;
 let createOperationId = "";
 let sending = false, activityTimer, streamWarning = "";
 let directSessionId = "", composerRecipient = "", previewKey = "", previewIdentity = "", warning = "";
@@ -30,17 +31,20 @@ const pendingImages = new Map();
 const editableImageTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
 try {
   directSessionId = browserStorage.getItem("waga:selected-session") || "";
+  if (directSessionId.includes("/")) hostView = "*";
   if (browserStorage.getItem(sessionViewKey) === "status") sessionView = "status";
   for (const [id, messageId] of JSON.parse(browserStorage.getItem(seenAttentionKey) || "[]")) seenAttention.set(id, messageId);
 } catch {}
 function openControls() {
-  const id = session()?.id;
-  historyStream.sync(document.hidden ? null : session());
+  const id = localSession()?.id;
+  historyStream.sync(document.hidden ? null : localSession());
+  if (!id) return;
   void controls.observe().catch(error => { if (session()?.id === id) notice(error.message); });
 }
 function visibleSessions() {
   const needle = $("#session-search").value.trim().toLocaleLowerCase();
-  return sessions.filter(row => (filter === "all" || row.status === filter) && `${row.name} ${row.workspace} ${row.provider}`.toLocaleLowerCase().includes(needle));
+  return hostSessions().filter(row => (filter === "all" || row.status === filter)
+    && `${row.name} ${row.workspace} ${row.provider} ${row.hostName ?? ""}`.toLocaleLowerCase().includes(needle));
 }
 function showSessionSidebar(open) {
   document.body.classList.toggle("sessions-open", open);
@@ -77,7 +81,9 @@ async function placeSession(id, targetId, position) {
   finally { moving = false; renderSidebar(); }
 }
 const workspaceName = workspace => workspace.split("/").filter(Boolean).at(-1) || "/";
+const workspaceKey = row => row.hostId ? `${row.hostId}:${row.workspace}` : row.workspace;
 function attentionItem(row) {
+  if (row.hostId) return null;
   if (row.status === "needs-input") return { kind: "input", label: "승인·입력 대기" };
   const event = row.attention;
   if (event?.kind === "error" && seenAttention.get(row.id) !== event.messageId) return { ...event, label: "도구 실패" };
@@ -128,7 +134,7 @@ function focusAttention() {
 function setSessionView(view) {
   if (view === sessionView || dragging) return;
   sessionView = view;
-  if (view === "project") collapsed.delete(session()?.workspace);
+  if (view === "project" && session()) collapsed.delete(workspaceKey(session()));
   try { browserStorage.setItem(sessionViewKey, view); } catch {}
   renderSidebar();
   $("#session-list .selected")?.scrollIntoView({ block: "nearest" });
@@ -136,17 +142,17 @@ function setSessionView(view) {
 function renderSidebar() {
   if (dragging) return;
   const byStatus = sessionView === "status";
-  const rows = visibleSessions(), key = JSON.stringify([rows, directSessionId, moving, [...collapsed], sessionView]);
+  const rows = visibleSessions(), key = JSON.stringify([rows, directSessionId, moving, [...collapsed], sessionView, hostView]);
   if (key === sidebarKey) return; sidebarKey = key;
   for (const button of $("#session-view").querySelectorAll("button")) {
     button.setAttribute("aria-pressed", String(button.dataset.view === sessionView));
   }
-  $("#session-order-help").hidden = byStatus;
+  $("#session-order-help").hidden = byStatus || Boolean(hostView);
   const nav = $("#session-list"), groups = new Map(byStatus ? Object.keys(nativeStates).map(status => [status, []]) : []);
   nav.dataset.view = sessionView;
   for (const row of rows) {
     const status = Object.hasOwn(nativeStates, row.status) ? row.status : "unavailable";
-    const group = byStatus ? status : row.workspace;
+    const group = byStatus ? status : workspaceKey(row);
     if (!groups.has(group)) groups.set(group, []);
     groups.get(group).push(row);
   }
@@ -168,7 +174,8 @@ function renderSidebar() {
       const heading = el("button", undefined, "project-heading");
       heading.setAttribute("aria-expanded", String(!closed));
       heading.title = groupKey;
-      heading.append(el("span", `${closed ? "▸" : "▾"} ${workspaceName(groupKey)}`), count);
+      const source = items[0], project = workspaceName(source.workspace);
+      heading.append(el("span", `${closed ? "▸" : "▾"} ${project}${source.hostName ? ` · ${source.hostName}` : ""}`), count);
       heading.addEventListener("click", () => { if (closed) collapsed.delete(groupKey); else collapsed.add(groupKey); renderSidebar(); });
       group.append(heading);
     }
@@ -182,7 +189,7 @@ ${row.cwd}`;
       const providerName = row.provider === "claude" ? `Claude${row.kind === "interactive" ? " CLI" : row.kind === "background" ? " BG" : ""}` : "Codex";
       const status = el("small", undefined, "session-state");
       const context = byStatus
-        ? el("span", workspaceName(row.workspace), "session-project")
+        ? el("span", `${row.hostName ? `${row.hostName} · ` : ""}${workspaceName(row.workspace)}`, "session-project")
         : el("span", nativeStates[row.status] ?? "상태 미확인", `state-${row.status}`);
       if (byStatus) context.title = row.workspace;
       status.append(providerLabel(row.provider, providerName), " · ", context);
@@ -190,7 +197,7 @@ ${row.cwd}`;
       button.addEventListener("click", () => { void selectSession(row.id); }); line.append(button);
       list.append(line);
     });
-    if (!byStatus && !closed) sortables.push(new Sortable(list, {
+    if (!byStatus && !closed && !hostView) sortables.push(new Sortable(list, {
       group: { name: groupKey, pull: false, put: false }, draggable: ".session-row", disabled: moving,
       animation: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 150,
       delay: 200, delayOnTouchOnly: true, touchStartThreshold: 5,
@@ -215,7 +222,16 @@ ${row.cwd}`;
   nav.scrollTop = top;
   if (focusId) [...nav.querySelectorAll("button[data-session-id]")].find(button => button.dataset.sessionId === focusId && button.dataset.action === focusAction)?.focus({ preventScroll: true });
 }
-const session = () => sessions.find(row => row.id === directSessionId);
+const hostSessions = () => hostView === "" ? sessions : [
+  ...(hostView === "*" ? sessions : []),
+  ...remoteHosts.filter(host => hostView === "*" || host.id === hostView).flatMap(host => host.sessions),
+];
+const session = () => sessions.find(row => row.id === directSessionId)
+  ?? remoteHosts.flatMap(host => host.sessions).find(row => row.id === directSessionId);
+const localSession = () => session()?.hostId ? null : session();
+const sessionRoute = row => row.hostId
+  ? `hosts/${encodeURIComponent(row.hostId)}/sessions/${encodeURIComponent(row.nativeSessionId)}`
+  : `sessions/${encodeURIComponent(row.id)}`;
 const activeKey = () => `direct:${directSessionId}`;
 const recipientKey = () => `${activeKey()}:${directSessionId || "unassigned"}`;
 function resizeComposer() { const input = $("#message"); input.style.height = "auto"; input.style.height = `${Math.min(120, Math.max(50, input.scrollHeight))}px`; }
@@ -285,8 +301,8 @@ function renderAttachment() {
   const key = recipientKey(), input = $("#message"), status = $("#attachment-status");
   const text = attachmentMessage(input.value, drafts.getFiles(key));
   const tooLong = text.length > input.maxLength;
-  $("#attach").disabled = !session() || sending || Boolean(uploading);
-  $("#send").disabled = !session() || sending || uploading === key || !text || tooLong;
+  $("#attach").disabled = !localSession() || sending || Boolean(uploading);
+  $("#send").disabled = !localSession() || sending || uploading === key || !text || tooLong;
   for (const button of $("#draft-attachments").querySelectorAll("button")) {
     button.disabled = sending || (Boolean(uploading) && button.classList.contains("attachment-thumbnail"));
   }
@@ -338,22 +354,25 @@ function thumbnail(file) {
 }
 function renderDetail() {
   controls.sync(directSessionId);
-  historyStream.sync(ready && !document.hidden ? session() : null);
+  historyStream.sync(ready && !document.hidden ? localSession() : null);
   if (composerRecipient !== recipientKey()) {
     if (composerRecipient) drafts.set(composerRecipient, $("#message").value);
     composerRecipient = recipientKey(); $("#message").value = drafts.get(composerRecipient) ?? "";
     renderAttachmentList();
   }
-  $("#message").disabled = !session();
+  $("#message").disabled = !localSession();
+  $("#query-form").hidden = Boolean(session()?.hostId);
   resizeComposer();
   renderAttachment();
   $("#detail").hidden = false; $("#node-title").textContent = session()?.name ?? "세션 대화";
   const selected = session();
-  $("#open-review").disabled = !selected;
+  $("#open-review").disabled = !localSession();
   if (reviewRequest && reviewRequest.sessionId !== selected?.id) closeReview();
   renderNativeInput();
   const pending = pendingForSession();
-  $("#connect-session").disabled = !selected; $("#rename-session").disabled = !selected; $("#archive-session").disabled = !selected || selected.canArchive === false || Boolean(pending) || selected.status === "working";
+  $("#connect-session").disabled = !selected || selected.hostId && !selected.canConnect;
+  $("#rename-session").disabled = !localSession();
+  $("#archive-session").disabled = !localSession() || selected.canArchive === false || Boolean(pending) || selected.status === "working";
   renderConversation();
   const status = $("#operation-status");
   status.hidden = !pending;
@@ -425,7 +444,7 @@ function renderConversation() {
   const history = histories.get(identity);
   const items = conversationItems({ history: history?.messages ?? [] });
   renderSessionStatus();
-  const key = JSON.stringify([identity, history?.nextCursor, history?.loading, items]); if (key === previewKey) return;
+  const key = JSON.stringify([identity, history?.nextCursor, history?.loading, selected?.hostId && [selected.webHistory, selected.hostReachable], items]); if (key === previewKey) return;
   const scrollTop = messages.scrollTop;
   const changed = identity !== previewIdentity;
   const follow = changed || messages.scrollHeight - messages.scrollTop - messages.clientHeight < 80;
@@ -492,7 +511,9 @@ function renderConversation() {
     }
     ordered.push(bubble);
   }
-  if (!items.length) ordered.push(el("p", selected ? (history?.loading ? "대화 불러오는 중…" : "대화 기록이 없습니다.") : "세션을 선택하거나 새 세션을 만드세요.", "conversation-empty"));
+  if (!items.length) ordered.push(el("p", selected ? (selected.hostId && !selected.hostReachable ? "원격 PC의 연결을 확인해 주세요."
+    : selected.hostId && !selected.webHistory ? `이 PC의 Waga는 웹 대화 조회를 지원하지 않습니다.${selected.canConnect ? " 터미널 연결로 이어갈 수 있습니다." : ""}`
+    : history?.loading ? "대화 불러오는 중…" : "대화 기록이 없습니다.") : "세션을 선택하거나 새 세션을 만드세요.", "conversation-empty"));
   const retained = new Set(ordered);
   for (const child of [...transcript.children]) if (!retained.has(child)) child.remove();
   for (const [index, node] of ordered.entries()) if (transcript.children[index] !== node) transcript.insertBefore(node, transcript.children[index] || null);
@@ -502,15 +523,15 @@ function renderConversation() {
 }
 async function loadHistory(older = false) {
   const selected = session(), identity = selected ? `${selected.id}:${selected.cwd}` : "";
-  if (!selected) return;
+  if (!selected || selected.hostId && (!selected.webHistory || !selected.hostReachable)) return;
   const current = histories.get(identity) ?? { messages: [], nextCursor: null, loading: false };
-  if (current.loading || (older && !current.nextCursor) || (!older && Date.now() - (current.lastReadAt ?? 0) < 750)) return;
+  if (current.loading || (older && !current.nextCursor) || (!older && Date.now() - (current.lastReadAt ?? 0) < (selected.hostId ? 5000 : 750))) return;
   current.lastReadAt = Date.now();
   current.loading = true; histories.set(identity, current); if (!current.loaded || older) renderConversation();
   const revision = current.revision ?? 0;
   const container = $("#messages"), oldHeight = container.scrollHeight, oldTop = container.scrollTop;
   try {
-    const page = await api(`sessions/${encodeURIComponent(selected.id)}/messages${older ? `?cursor=${encodeURIComponent(current.nextCursor)}` : ""}`);
+    const page = await api(`${sessionRoute(selected)}/messages${older ? `?cursor=${encodeURIComponent(current.nextCursor)}` : ""}`);
     const latest = histories.get(identity) ?? current;
     const messages = older ? mergeMessages(page.messages, latest.messages) : latest.revision !== undefined && latest.revision !== revision ? latest.messages : mergeMessages(latest.messages, page.messages);
     histories.set(identity, { ...latest, messages, nextCursor: older || !latest.loaded ? page.nextCursor : latest.nextCursor, loaded: true, loading: false, lastReadAt: current.lastReadAt });
@@ -522,8 +543,34 @@ async function loadHistory(older = false) {
   } catch (error) { const latest = histories.get(identity); if (latest) latest.loading = false; if (session()?.id === selected.id) { notice(`대화 조회 실패: ${error.message}`); renderConversation(); } }
 }
 
+async function refreshHosts() {
+  if (refreshingHosts) return;
+  refreshingHosts = true;
+  try {
+    const { local, hosts } = await api("hosts");
+    remoteHosts = hosts;
+    const picker = $("#host-picker");
+    const options = [["", `이 PC · ${local.name}`], ["*", "전체 PC"], ...hosts.map(host => [host.id, host.name])];
+    if (JSON.stringify([...picker.options].map(option => [option.value, option.text])) !== JSON.stringify(options)) {
+      picker.replaceChildren(...options.map(([id, label]) => new Option(label, id)));
+    }
+    if (!options.some(([id]) => id === hostView)) hostView = "";
+    picker.value = hostView;
+    $("#host-view").hidden = !hosts.length;
+    const disconnected = hosts.filter(host => (hostView === "*" || host.id === hostView) && !["available", "partial"].includes(host.status));
+    const status = $("#host-status");
+    status.textContent = disconnected.map(host => host.updatedAt
+      ? `${host.name} · 마지막 확인 ${new Date(host.updatedAt).toLocaleTimeString("ko-KR")}` : `${host.name} · 조회 불가`).join(" · ");
+    status.hidden = !status.textContent;
+    render();
+    if (session()?.hostId) void loadHistory();
+  } catch (error) {
+    if (hostView) notice(`PC 조회 실패: ${error.message}`);
+  } finally { refreshingHosts = false; }
+}
 async function refresh() {
   if (!ready || refreshing) return; refreshing = true;
+  void refreshHosts();
   try {
     const version = orderVersion, discovery = await api("sessions");
     if (version === orderVersion && !moving) sessions = discovery.sessions;
@@ -568,7 +615,7 @@ async function refresh() {
       for (const workspace of workspaces) { const option = el("option", workspace); option.value = workspace; projectPicker.append(option); }
       projectPicker.value = workspaces.includes(previousWorkspace) ? previousWorkspace : discovery.cwd;
     }
-    if (!directSessionId && sessions.length) {
+    if (!directSessionId && !hostView && sessions.length) {
       directSessionId = sessions[0].id;
       try { browserStorage.setItem("waga:selected-session", directSessionId); } catch {}
     }
@@ -580,6 +627,14 @@ async function refresh() {
 }
 document.querySelectorAll("[data-close]").forEach(button => button.addEventListener("click", () => $(`#${button.dataset.close}`).close()));
 $("#session-search").addEventListener("input", renderSidebar);
+$("#host-picker").addEventListener("change", event => {
+  hostView = event.target.value;
+  $("#new-session").disabled = hostView !== "" && hostView !== "*";
+  const current = hostSessions();
+  if (!current.some(row => row.id === directSessionId)) void selectSession(current[0]?.id ?? "");
+  renderSidebar();
+  void refreshHosts();
+});
 for (const button of $("#session-view").querySelectorAll("button")) {
   button.addEventListener("click", () => setSessionView(button.dataset.view));
 }
@@ -600,7 +655,7 @@ $("#session-list").addEventListener("keydown", event => {
     const next = event.key === "ArrowDown" ? event.target.nextElementSibling : event.target.previousElementSibling;
     if (next?.dataset.action === "attention") { event.preventDefault(); next.focus(); }
   }
-  if (sessionView === "project" && event.shiftKey && ["ArrowUp", "ArrowDown"].includes(event.key)) { const id = event.target.dataset.sessionId; if (id) { event.preventDefault(); void moveSession(id, event.key === "ArrowUp" ? "up" : "down"); } }
+  if (!hostView && sessionView === "project" && event.shiftKey && ["ArrowUp", "ArrowDown"].includes(event.key)) { const id = event.target.dataset.sessionId; if (id) { event.preventDefault(); void moveSession(id, event.key === "ArrowUp" ? "up" : "down"); } }
 });
 $("#toggle-sessions").addEventListener("click", () => showSessionSidebar(!document.body.classList.contains("sessions-open")));
 const historyStream = initHistoryStream({ onPage(identity, page) {
@@ -612,15 +667,19 @@ const historyStream = initHistoryStream({ onPage(identity, page) {
   if (histories.size > 20) histories.delete(histories.keys().next().value);
   if (`${session()?.id}:${session()?.cwd}` === identity) renderConversation();
 }, onError: message => { streamWarning = message; notice(message); } });
-const controls = initTerminal({ api, selected: session, onChange: renderDetail, onProgress: renderSessionStatus, onView: renderNativeInput, onActivity: () => {
+const controls = initTerminal({ api, selected: localSession, onChange: renderDetail, onProgress: renderSessionStatus, onView: renderNativeInput, onActivity: () => {
   if (!document.hidden && !historyStream.live() && !activityTimer) activityTimer = setTimeout(() => { activityTimer = null; if (!document.hidden && !historyStream.live()) void loadHistory(); }, 250);
 } });
 $("#connect-session").addEventListener("click", async () => {
   try {
-    const spec = await api(`sessions/${encodeURIComponent(directSessionId)}/connection`, {});
+    const selected = session();
+    if (!selected) return;
+    const spec = await api(`${sessionRoute(selected)}/connection`, {});
+    if (session()?.id !== selected.id) return;
     // POSIX single-quote serialization; this string is copied, never executed by the web server.
     const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
-    $("#connect-command").value = `cd ${quote(spec.cwd)} && ${[spec.command, ...spec.args].map(quote).join(" ")}`;
+    const command = [spec.command, ...spec.args].map(quote).join(" ");
+    $("#connect-command").value = spec.cwd ? `cd ${quote(spec.cwd)} && ${command}` : command;
     $("#copy-command").textContent = "명령 복사"; $("#connect-dialog").showModal();
   } catch (error) { notice(error.message); }
 });
@@ -651,7 +710,7 @@ new ResizeObserver(() => {
 }).observe($("#messages"));
 $("#latest-messages").onclick = () => { $("#messages").scrollTop = $("#messages").scrollHeight; $("#latest-messages").hidden = true; };
 function attachmentTarget() {
-  const selected = session();
+  const selected = localSession();
   return selected ? { id: selected.id, key: recipientKey() } : null;
 }
 const openImageEditor = initImageEditor($("#image-editor"));
@@ -751,7 +810,7 @@ $("#query-form").addEventListener("submit", async event => {
   finally { sending = false; renderDetail(); }
 });
 $("#new-session").addEventListener("click", () => {
-  $("#create-workspace").value = session()?.workspace ?? $("#create-workspace").value;
+  $("#create-workspace").value = localSession()?.workspace ?? $("#create-workspace").value;
   $("#create-error").textContent = ""; $("#create-dialog").showModal(); $("#create-message").focus();
 });
 function setCreateBusy(busy) {
