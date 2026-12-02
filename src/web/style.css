@@ -91,7 +91,6 @@ main{width:100%;flex:1;min-height:0;display:grid;grid-template-columns:290px min
 .bubble.activity details[open]+.activity-preview{display:none}
 .bubble.hook-message{margin:12px 0;padding:4px 0 4px 11px;border-left:2px solid var(--alert)}
 .bubble.hook-message>small{color:var(--alert);font-size:12px;margin:0 0 4px}
-.bubble.hook-message pre{max-height:300px;overflow:auto;margin:0;padding:0;color:var(--muted)}
 .hljs-string,.hljs-number,.hljs-regexp,.hljs-literal{color:var(--success)}
 .hljs-keyword,.hljs-built_in,.hljs-operator{color:var(--alert)}
 .hljs-attr,.hljs-variable,.hljs-title{color:var(--accent)}

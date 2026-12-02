@@ -329,7 +329,7 @@ function renderConversation() {
       bubble = el("article", undefined, `bubble ${item.role}`); bubble.dataset.messageId = id;
       if (item.role === "hook") {
         bubble.classList.add("hook-message");
-        bubble.append(el("small", item.label), el("pre"));
+        bubble.append(el("small", item.label), el("p"));
       } else if (item.role === "activity") {
         const details = el("details"), summary = el("summary"), output = el("pre");
         summary.append(el("span", "", "activity-label"), el("code", "", "activity-command"));
@@ -337,7 +337,7 @@ function renderConversation() {
       } else bubble.append(el("small", item.label), el(item.role === "assistant" ? "div" : "p", "", "message-copy"));
     }
     if (item.role === "hook") {
-      const message = bubble.querySelector("pre");
+      const message = bubble.querySelector("p");
       if (message.textContent !== item.text) message.textContent = item.text;
     } else if (item.role === "activity") {
       const toolState = item.state === "running" ? "실행 중" : item.state === "error" ? "오류" : "완료";

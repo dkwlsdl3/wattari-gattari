@@ -44,3 +44,15 @@ test("native history keeps repeated turns and merges only the matching completed
   const items = conversationItems({ history, records: [{ operationId: "web", turnId: "t2", reply: "답변 2" }], inputs: new Map([["web", "같은 질문"]]) });
   assert.deepEqual(items.map(row => row.text), history.map(row => row.text));
 });
+
+test("inline hook choices start on separate lines while diagnosis markers and existing breaks stay in place", () => {
+  const inline = "판정 — ⑩ 결과를 확인하세요. ① 원문 읽기 ② 검사 실행 ③ 결과 기록\n기존 줄바꿈";
+  const standalone = "참고로 ① 항목만 인용했습니다.\n① 이전 항목\n② 다음 항목";
+  const history = [inline, standalone].map(text => ({ role: "hook", text }));
+  const items = conversationItems({ history });
+  assert.deepEqual(items.map(row => row.text), [
+    "판정 — ⑩ 결과를 확인하세요.\n① 원문 읽기\n② 검사 실행\n③ 결과 기록\n기존 줄바꿈",
+    standalone,
+  ]);
+  assert.equal(history[0].text, inline);
+});

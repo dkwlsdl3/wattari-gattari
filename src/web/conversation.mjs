@@ -4,6 +4,28 @@ export function readableReply(value = "") {
   return value.replace(replyPrefix, "").trim();
 }
 
+function formatHookText(text) {
+  return text.split("\n").map(line => {
+    const atStart = line.startsWith("① ");
+    const separator = line.indexOf(" ① ");
+    if (!atStart && separator < 0) return line;
+    const first = atStart ? 0 : separator + 1;
+
+    // A standalone marker can be an error code. Only break a sequence starting at ①.
+    const lines = atStart ? [] : [line.slice(0, separator)];
+    let start = first;
+    for (const marker of "②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳") {
+      const next = line.indexOf(` ${marker} `, start + 2);
+      if (next === -1) break;
+      lines.push(line.slice(start, next));
+      start = next + 1;
+    }
+    if (start === first) return line;
+    lines.push(line.slice(start));
+    return lines.join("\n");
+  }).join("\n");
+}
+
 export function conversationItems({ history, preview, records = [], inputs = new Map(), pending } = {}) {
   const exchanges = new Map();
   for (const record of [...records].sort((a, b) => (a.at ?? 0) - (b.at ?? 0))) {
@@ -21,7 +43,8 @@ export function conversationItems({ history, preview, records = [], inputs = new
   if (history) {
     for (const row of history) {
       const label = row.role === "activity" ? row.tool || "도구 실행" : { user: "나", hook: "훅 메시지" }[row.role] ?? "응답";
-      items.push({ ...row, label, text: row.role === "assistant" ? readableReply(row.text) : row.text || label });
+      const text = row.role === "assistant" ? readableReply(row.text) : row.text || label;
+      items.push({ ...row, label, text: row.role === "hook" ? formatHookText(text) : text });
     }
     for (const record of tracked) {
       const represented = (role, text) => history.some(row => row.role === role && (record.turnId ? row.turnId === record.turnId : row.text.trim() === text.trim()));
