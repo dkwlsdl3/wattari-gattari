@@ -74,10 +74,14 @@ test('late send progress cannot erase a receipt recovered while the send is stil
   }] });
   const sending = bridge.send(target.id, 'notification', { onProgress: event => { requestId = event.requestId; } });
   await waiting;
+  const stale = store.read(requestId);
   try { assert.equal((await bridge.result(requestId)).receipt, 'consumed'); }
   finally { release(); await sending; }
   assert.equal(store.read(requestId).receipt, 'consumed');
   assert.equal((await bridge.result(requestId)).receipt, 'consumed');
+  store.update(stale, { receipt: 'queued', state: 'accepted', delivery: 'accepted' });
+  assert.equal(store.read(requestId).finished, true, 'a stale receipt update must preserve completion');
+  assert.equal(store.read(requestId).receipt, 'consumed');
 });
 
 test('timeout preserves request identity and result never resends', async t => {

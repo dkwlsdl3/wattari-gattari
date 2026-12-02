@@ -1,17 +1,13 @@
 import { promptWithIssueContext } from "./issue-context.mjs";
 import { nativeSessionCommand } from "./native-launcher.mjs";
 import crypto from "node:crypto";
+import { matchSessionTarget, targetProvider } from "./bridge/session-target.mjs";
 
 export class BridgeError extends Error {
   constructor(code, message, options) {
     super(message, options);
     this.code = code;
   }
-}
-
-function providerFromTarget(target) {
-  const match = /^(claude|codex):/.exec(target);
-  return match?.[1] ?? null;
 }
 
 export class SessionBridge {
@@ -177,14 +173,16 @@ export class SessionBridge {
   async #exchange(provider, session, message, options, savedRecord) {
     const record = savedRecord ?? this.#requests.create(session, options);
     if (savedRecord) this.#requests.claim(record);
+    let answer;
     const progress = (event) => {
-      const fields = { ...event };
+      const { reply, ...fields } = event;
       delete fields.target;
       if (provider.name === 'codex' && event.state === 'submitted') fields.transmissionFinished = true;
       if (record.durable && event.state === 'submitting') fields.payload = undefined;
-      if (fields.reply !== undefined) {
-        const answer = this.#requests.reply(record.requestId, { state: "replied", delivery: "accepted", reply: fields.reply });
-        Object.assign(fields, answer);
+      if (reply !== undefined) {
+        answer ??= this.#requests.reply(record.requestId, { state: "replied", delivery: "accepted", reply });
+        fields.state = answer.state;
+        fields.delivery = answer.delivery;
       }
       this.#requests.update(record, fields);
       options.onProgress?.({ ...event, target: session.id, requestId: record.requestId, delivery: record.delivery });
@@ -197,14 +195,16 @@ export class SessionBridge {
         ...options, waitTimeoutMs, requestId: record.requestId, onProgress: progress,
       });
       result = { ...result, delivery: result.delivery ?? record.delivery };
-      if (result.reply !== undefined) result = { ...result, ...this.#requests.reply(record.requestId, { state: "replied", delivery: "accepted", reply: result.reply }) };
+      if (result.reply !== undefined) {
+        answer ??= this.#requests.reply(record.requestId, { state: "replied", delivery: "accepted", reply: result.reply });
+      }
+      if (answer) result = { ...result, ...answer };
       const { reply, ...metadata } = result;
-      if (reply !== undefined) delete record.reply;
       this.#requests.update(record, { ...metadata, payload: undefined, state: reply !== undefined ? "replied" : result.delivery, finished: true });
       return { ...result, requestId: record.requestId };
     } catch (error) {
-      if (["MESSAGE_HELD", "MESSAGE_REFUSED"].includes(error.code)) record.delivery = error.code === "MESSAGE_HELD" ? "held" : "refused";
-      try { this.#requests.update(record, { finished: true, payload: undefined, error: { code: error.code ?? "REQUEST_FAILED", message: error.message }, ...(error.continuedTo ? { state: "result-unknown", continuedTo: error.continuedTo, warning: error.message } : {}) }); }
+      const disposition = { MESSAGE_HELD: "held", MESSAGE_REFUSED: "refused" }[error.code];
+      try { this.#requests.update(record, { finished: true, payload: undefined, error: { code: error.code ?? "REQUEST_FAILED", message: error.message }, ...(disposition ? { delivery: disposition } : {}), ...(error.continuedTo ? { state: "result-unknown", continuedTo: error.continuedTo, warning: error.message } : {}) }); }
       catch (storageError) { error.message += `; request record update failed: ${storageError.message}`; }
       Object.assign(error, { requestId: record.requestId, target: session.id, delivery: record.delivery });
       throw error;
@@ -217,9 +217,10 @@ export class SessionBridge {
     const base = { requestId, target: record.target, delivery: record.delivery, state: record.state, lastError: record.error, turnId: record.turnId, messageId: record.messageId, ...(record.kind === "send" ? { kind: "send" } : {}), ...(record.receipt ? { receipt: record.receipt } : {}), ...(record.continuedTo && record.receipt !== "consumed" ? { continuedTo: record.continuedTo, warning: record.warning } : {}) };
     const cached = this.#requests.reply(requestId);
     if (record.origin || record.notification) base.notification = record.notification ?? { delivery: 'unconfirmed' };
-    if (cached || (record.state === "replied" && record.reply !== undefined)) {
+    const legacyReply = ["reply-received", "replied"].includes(record.state) && record.reply !== undefined;
+    if (cached || legacyReply) {
       delete base.continuedTo; delete base.warning;
-      return { ...base, ...(cached ?? { reply: record.reply }) };
+      return { ...base, ...(cached ?? { state: "replied", delivery: "accepted", reply: record.reply }) };
     }
     if (record.delivery === "not-sent") return { ...base,
       ...(record.durable && !record.finished ? { state: 'queued', delivery: 'local-queued' }
@@ -251,14 +252,8 @@ export class SessionBridge {
 
   async #resolve(target, cwd) {
     if (typeof target !== "string" || !target.trim()) throw new BridgeError("TARGET_REQUIRED", "Target is required");
-    const hint = providerFromTarget(target);
-    const { sessions, warnings } = await this.discover({ provider: hint ?? undefined, cwd });
-    const matches = sessions.filter((session) => (
-      session.id === target ||
-      session.nativeId === target ||
-      session.sessionId === target ||
-      session.name === target
-    ));
+    const { sessions, warnings } = await this.discover({ provider: targetProvider(target), cwd });
+    const matches = matchSessionTarget(sessions, target);
     if (matches.length === 0) {
       const unavailable = warnings.length ? ` (${warnings.map((warning) => `${warning.provider}: ${warning.message}`).join("; ")})` : "";
       throw new BridgeError("SESSION_NOT_FOUND", `No session matches ${target}${unavailable}`);

@@ -9,6 +9,8 @@ import { ClaudeProvider } from "../src/providers/claude.mjs";
 import { CodexProvider } from "../src/providers/codex.mjs";
 import { RequestStore } from "../src/request-store.mjs";
 import { SessionBridge } from "../src/session-bridge.mjs";
+import { MessageDelivery } from "../src/message-delivery.mjs";
+import { drainMessages } from "../src/message-worker.mjs";
 
 function storeFor(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "waga-proof-query-"));
@@ -376,8 +378,9 @@ for (const answer of [false, true]) {
     }) });
     provider.list = async () => [c.session];
     const bridge = new SessionBridge({ providers: [provider], requestStore: c.store });
+    const delivery = new MessageDelivery({ store: c.store, bridge, launch: (store, target) => drainMessages({ store, target, bridge }) });
     const stdout = output(), stderr = output();
-    const code = await runCli(['ask', c.session.id, 'proof', '--json', '--reply-timeout', '2'], { bridge, stdout, stderr });
+    const code = await runCli(['ask', c.session.id, 'proof', '--json', '--reply-timeout', '2'], { bridge, delivery, stdout, stderr });
     const result = JSON.parse(stdout.value);
     if (answer) { assert.equal(code, 0); assert.match(result.reply, /ANSWER$/); }
     else {

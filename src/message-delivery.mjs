@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { withFileLock } from './file-lock.mjs';
+import { isNativeSessionId, matchSessionTarget, targetProvider } from './bridge/session-target.mjs';
 
 const workerPath = fileURLToPath(new URL('./message-worker.mjs', import.meta.url));
 const fail = (code, message) => Object.assign(new Error(message), { code });
@@ -54,25 +55,14 @@ export class MessageDelivery {
   async enqueue(target, payload, { kind = 'send', cwd, origin, waitTimeoutMs = 1800000, replyTimeoutMs = 180000 } = {}) {
     if (!['send', 'ask'].includes(kind) || typeof payload !== 'string' || !payload.trim() || Buffer.byteLength(payload) > 64000) throw fail('MESSAGE_INVALID', 'Message must contain 1–64000 UTF-8 bytes');
     for (const timeout of [waitTimeoutMs, replyTimeoutMs]) if (!Number.isSafeInteger(timeout) || timeout <= 0 || timeout > 86400000) throw fail('TIMEOUT_INVALID', 'Delivery timeouts must be within one day');
-    if (origin && !/^claude:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(origin)) throw fail('ORIGIN_INVALID', 'Invalid origin identity');
-    const { sessions } = await this.bridge.discover({ provider: /^(claude|codex):/.exec(target)?.[1], cwd });
-    const matches = sessions.filter(row => [row.id, row.nativeId, row.sessionId, row.name].includes(target));
+    if (origin && !isNativeSessionId(origin, "claude")) throw fail('ORIGIN_INVALID', 'Invalid origin identity');
+    if (typeof target !== "string" || !target.trim()) throw fail("TARGET_REQUIRED", "Target is required");
+    const { sessions } = await this.bridge.discover({ provider: targetProvider(target), cwd });
+    const matches = matchSessionTarget(sessions, target);
     if (matches.length !== 1) throw fail(matches.length ? 'TARGET_AMBIGUOUS' : 'SESSION_NOT_FOUND', 'Expected one current target');
     const session = matches[0];
-    if (!/^(claude|codex):[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(session.id)) throw fail('TARGET_INVALID', 'Durable delivery requires an exact native UUID');
-    let record;
-    // Bound unfinished message bodies and concurrent target workers. Historical
-    // metadata is never reclassified as a message that should be sent.
-    withFileLock(path.join(this.store.directory, 'delivery-capacity'), () => {
-      const directory = fs.lstatSync(this.store.directory);
-      if (!directory.isDirectory() || directory.isSymbolicLink() || directory.uid !== process.getuid() || (directory.mode & 0o077)) throw fail('REQUEST_STORE_UNSAFE', 'Unsafe request directory');
-      const names = fs.readdirSync(this.store.directory).filter(name => name.endsWith('.json'));
-      const pending = names.filter(name => /^[0-9a-f-]{36}\.json$/i.test(name)).map(name => this.store.read(name.slice(0, -5))).filter(row => row.durable && !row.finished && (row.delivery === 'not-sent' || this.store.active(row)));
-      if (pending.length >= 128 || new Set([...pending.map(row => row.target), session.id]).size > 16) throw fail('DELIVERY_FULL', 'Pending delivery limit reached (128 messages / 16 targets)');
-      record = this.store.create(session, { kind });
-      const sequence = Math.max(0, ...pending.map(row => row.sequence ?? 0)) + 1;
-      this.store.update(record, { durable: true, payload, origin, sequence, owner: null, waitTimeoutMs, replyTimeoutMs, state: 'queued', finished: false });
-    });
+    if (!isNativeSessionId(session.id)) throw fail('TARGET_INVALID', 'Durable delivery requires an exact native UUID');
+    const record = this.store.enqueue(session, { kind, payload, origin, waitTimeoutMs, replyTimeoutMs });
     try { await this.launch(this.store, session.id); }
     catch (error) {
       const current = this.store.read(record.requestId);
@@ -92,7 +82,9 @@ export class MessageDelivery {
         onProgress({ state: row.state, target: row.target, requestId, delivery: row.delivery });
         previous = row.state;
       }
-      if (row.finished) throw Object.assign(fail(row.error?.code ?? 'DELIVERY_FAILED', row.error?.message ?? 'Request ended without a reply'), { requestId, target: row.target, delivery: row.delivery });
+      if (row.finished) throw Object.assign(fail(row.error?.code ?? 'DELIVERY_FAILED', row.error?.message ?? 'Request ended without a reply'), {
+        requestId, target: row.target, delivery: row.delivery, continuedTo: row.continuedTo,
+      });
       if (!this.store.active(row)) await this.recover(requestId);
       await new Promise(resolve => setTimeout(resolve, 250));
     }

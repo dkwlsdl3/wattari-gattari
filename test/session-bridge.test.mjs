@@ -111,6 +111,16 @@ test("send resolves each exact identity among decoys and never sends to a missin
   }
 });
 
+test("a full canonical ID cannot resolve to another session's display name", async () => {
+  const target = { id: "codex:12345678-1234-1234-1234-123456789abc", provider: "codex" };
+  const decoy = { id: "codex:other", name: target.id, provider: "codex" };
+  const sessions = [decoy, target];
+  const bridge = new SessionBridge({ providers: [provider("codex", sessions)] });
+  assert.equal((await bridge.archive(target.id)).target, target.id);
+  sessions.pop();
+  await assert.rejects(bridge.archive(target.id), { code: "SESSION_NOT_FOUND" });
+});
+
 test("create delegates one prompt to the selected native provider", async () => {
   const calls = [];
   const bridge = new SessionBridge({ providers: [provider("claude", [], calls), provider("codex", [], calls)] });

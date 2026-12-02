@@ -4,20 +4,55 @@ import os from "node:os";
 import path from "node:path";
 import { APP_ID } from "./product.mjs";
 import { withFileLock } from './file-lock.mjs';
+import { UUID, isNativeSessionId } from "./bridge/session-target.mjs";
 
-const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const MAX_RECORD_BYTES = 4 * 1024 * 1024;
 const fail = (code, message) => Object.assign(new Error(message), { code });
 
 // Linux /proc stat field 22; comm (in parentheses) may itself contain spaces.
 function processIdentity(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null;
   try {
     const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
     const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
     return ["Z", "X"].includes(fields[0]) ? null : fields[19];
   } catch (error) {
-    if (error.code === "ENOENT" || error.code === "ESRCH") return null;
+    if (["ENOENT", "ESRCH", "EACCES", "EPERM"].includes(error.code)) return null;
     throw error;
   }
+}
+
+function syncPath(file) {
+  const fd = fs.openSync(file, "r");
+  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+}
+
+function readRecord(file, label) {
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > MAX_RECORD_BYTES || stat.uid !== process.getuid() || (stat.mode & 0o077)) {
+      throw fail("REQUEST_RECORD_INVALID", `Invalid ${label}`);
+    }
+    return JSON.parse(fs.readFileSync(fd, "utf8"));
+  } finally { fs.closeSync(fd); }
+}
+
+function writeRecord(file, value, { replace, durable, sizeError = "REQUEST_RECORD_TOO_LARGE" }) {
+  const serialized = JSON.stringify(value);
+  if (Buffer.byteLength(serialized) > MAX_RECORD_BYTES) throw fail(sizeError, "Request storage is limited to 4 MiB per record");
+  const temporary = `${file}.${crypto.randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(temporary, serialized, { flag: "wx", mode: 0o600 });
+    if (durable) syncPath(temporary);
+    if (replace) fs.renameSync(temporary, file);
+    else fs.linkSync(temporary, file);
+    if (durable) syncPath(path.dirname(file));
+  } finally { fs.rmSync(temporary, { force: true }); }
+}
+
+function isPending(row) {
+  return row.durable && !row.finished && row.delivery === "not-sent" && typeof row.payload === "string";
 }
 
 export class RequestStore {
@@ -30,42 +65,90 @@ export class RequestStore {
     return path.join(this.directory, `${id}.json`);
   }
 
-  create(session, { untilIdle = false, kind = "ask" } = {}) {
-    fs.mkdirSync(this.directory, { recursive: true, mode: 0o700 });
-    const stat = fs.lstatSync(this.directory);
-    if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o077) || stat.uid !== process.getuid()) {
+  #checkDirectory({ create = false } = {}) {
+    if (create) fs.mkdirSync(this.directory, { recursive: true, mode: 0o700 });
+    const directory = fs.lstatSync(this.directory);
+    if (!directory.isDirectory() || directory.isSymbolicLink() || directory.uid !== process.getuid() || (directory.mode & 0o077)) {
       throw fail("REQUEST_STORE_UNSAFE", "Request directory must be private and owned by the current user");
     }
+  }
+
+  create(session, { untilIdle = false, kind = "ask", queued } = {}) {
+    this.#checkDirectory({ create: true });
     const record = {
+      ...queued,
       version: 1, requestId: crypto.randomUUID(), session, target: session.id, kind, untilIdle,
-      state: "not-sent", delivery: "not-sent", createdAt: Date.now(),
-      owner: { pid: process.pid, start: processIdentity(process.pid) }, finished: false,
+      state: queued ? "queued" : "not-sent", delivery: "not-sent", createdAt: Date.now(), finished: false,
+      ...(queued ? { durable: true, owner: null } : { owner: { pid: process.pid, start: processIdentity(process.pid) } }),
     };
-    fs.writeFileSync(this.file(record.requestId), JSON.stringify(record), { flag: "wx", mode: 0o600 });
+    writeRecord(this.file(record.requestId), record, { replace: false, durable: record.durable });
     return record;
   }
 
+  enqueue(session, { kind, payload, origin, waitTimeoutMs, replyTimeoutMs }) {
+    this.#checkDirectory({ create: true });
+    return withFileLock(path.join(this.directory, "delivery-capacity"), () => {
+      const now = Date.now();
+      const expired = row => isPending(row) && row.createdAt + row.waitTimeoutMs <= now && !this.active(row);
+      const pending = [];
+      for (const row of this.#records()) {
+        if (expired(row)) this.update(row, current => expired(current) ? {
+          finished: true, payload: undefined,
+          error: { code: "TARGET_BUSY_TIMEOUT", message: "Queued delivery expired before submission" },
+        } : null);
+        if (isPending(row) || (row.durable && this.active(row))) pending.push(row);
+      }
+      if (pending.length >= 128 || new Set([...pending.map(row => row.target), session.id]).size > 16) {
+        throw fail("DELIVERY_FULL", "Pending delivery limit reached (128 messages / 16 targets)");
+      }
+      const sequence = Math.max(0, ...pending.map(row => row.sequence)) + 1;
+      return this.create(session, { kind, queued: { payload, origin, sequence, waitTimeoutMs, replyTimeoutMs } });
+    });
+  }
+
   claim(record) {
-    return this.update(record, { owner: { pid: process.pid, start: processIdentity(process.pid) } });
+    return this.update(record, current => {
+      if (!isPending(current)) throw fail(current.error?.code ?? "DELIVERY_RECORD_INVALID", current.error?.message ?? "Request cannot be dispatched");
+      return { owner: { pid: process.pid, start: processIdentity(process.pid) } };
+    });
   }
 
   read(id) {
-    const directory = fs.lstatSync(this.directory);
-    if (!directory.isDirectory() || directory.isSymbolicLink() || directory.uid !== process.getuid() || (directory.mode & 0o077)) throw fail('REQUEST_STORE_UNSAFE', 'Unsafe request directory');
     const file = this.file(id);
-    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    this.#checkDirectory();
+    const record = readRecord(file, "request record");
+    if (record?.version !== 1 || record.requestId !== id || typeof record.target !== "string" || record.target !== record.session?.id) {
+      throw fail("REQUEST_RECORD_INVALID", "Request identity mismatch");
+    }
+    if (record.durable && (!isNativeSessionId(record.target)
+      || !['send', 'ask'].includes(record.kind) || !Number.isFinite(record.createdAt) || !Number.isSafeInteger(record.sequence) || record.sequence <= 0
+      || ![record.waitTimeoutMs, record.replyTimeoutMs].every(value => Number.isSafeInteger(value) && value > 0 && value <= 86400000)
+      || (record.payload !== undefined && (typeof record.payload !== 'string' || !record.payload.trim() || Buffer.byteLength(record.payload) > 64000))
+      || (record.origin && !isNativeSessionId(record.origin, "claude")))) throw fail('REQUEST_RECORD_INVALID', 'Invalid durable request');
+    return record;
+  }
+
+  #readQueueEntry(id) {
+    try { return this.read(id); }
+    catch (error) {
+      // Ignore faults confined to one historical record. Direct result reads still report them.
+      if (error instanceof SyntaxError || ["ENOENT", "ELOOP", "EACCES", "REQUEST_RECORD_INVALID"].includes(error.code)) return null;
+      throw error;
+    }
+  }
+
+  *#records() {
+    let names;
     try {
-      const stat = fs.fstatSync(fd);
-      if (!stat.isFile() || stat.size > 4 * 1024 * 1024 || stat.uid !== process.getuid() || (stat.mode & 0o077)) throw fail("REQUEST_RECORD_INVALID", "Invalid request record");
-      const record = JSON.parse(fs.readFileSync(fd, "utf8"));
-      if (record.version !== 1 || record.requestId !== id || record.target !== record.session?.id) throw fail("REQUEST_RECORD_INVALID", "Request identity mismatch");
-      if (record.durable && (!/^(claude|codex):[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(record.target)
-        || !['send', 'ask'].includes(record.kind) || !Number.isFinite(record.createdAt) || !Number.isSafeInteger(record.sequence) || record.sequence <= 0
-        || ![record.waitTimeoutMs, record.replyTimeoutMs].every(value => Number.isSafeInteger(value) && value > 0 && value <= 86400000)
-        || (record.payload !== undefined && (typeof record.payload !== 'string' || !record.payload.trim() || Buffer.byteLength(record.payload) > 64000))
-        || (record.origin && !/^claude:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(record.origin)))) throw fail('REQUEST_RECORD_INVALID', 'Invalid durable request');
-      return record;
-    } finally { fs.closeSync(fd); }
+      this.#checkDirectory();
+      names = fs.readdirSync(this.directory);
+    } catch (error) { if (error.code === "ENOENT") return; throw error; }
+    for (const name of names) {
+      const id = name.slice(0, -5);
+      if (!name.endsWith(".json") || !UUID.test(id)) continue;
+      const row = this.#readQueueEntry(id);
+      if (row) yield row;
+    }
   }
 
   // Bounded, read-only metadata for the web workspace; never expose pending payloads.
@@ -105,47 +188,33 @@ export class RequestStore {
     const file = this.file(record.requestId);
     return withFileLock(file, () => {
       const current = this.read(record.requestId);
-      Object.assign(record, fields, { updatedAt: Date.now() }, current.receipt === 'consumed'
-        ? { receipt: 'consumed', state: current.state, delivery: current.delivery } : {});
-      const temporary = `${file}.${crypto.randomUUID()}.tmp`;
-      try {
-        fs.writeFileSync(temporary, JSON.stringify(record), { flag: "wx", mode: 0o600 });
-        if (record.durable) {
-          const fd = fs.openSync(temporary, 'r');
-          try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-        }
-        fs.renameSync(temporary, file);
-        if (record.durable) {
-          const fd = fs.openSync(this.directory, 'r');
-          try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-        }
-      } finally { fs.rmSync(temporary, { force: true }); }
-      return record;
+      const changes = typeof fields === "function" ? fields(current) : fields;
+      if (!changes) return Object.assign(record, current);
+      const next = { ...current, ...changes, updatedAt: Date.now(),
+        ...(current.receipt === "consumed" ? { receipt: "consumed", state: current.state, delivery: current.delivery } : {}),
+      };
+      writeRecord(file, next, { replace: true, durable: next.durable });
+      return Object.assign(record, next);
     });
   }
 
   reply(id, value) {
     const file = `${this.file(id)}.reply`;
-    if (value !== undefined) {
-      // Publish a complete immutable reply with an atomic no-replace link.
-      const temporary = `${file}.${crypto.randomUUID()}.tmp`;
-      try {
-        fs.writeFileSync(temporary, JSON.stringify(value), { flag: "wx", mode: 0o600 });
-        const fd = fs.openSync(temporary, 'r');
-        try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-        try { fs.linkSync(temporary, file); } catch (error) { if (error.code !== "EEXIST") throw error; }
-        const directory = fs.openSync(this.directory, 'r');
-        try { fs.fsyncSync(directory); } finally { fs.closeSync(directory); }
-      } finally { fs.rmSync(temporary, { force: true }); }
-    }
-    let fd;
-    try { fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); }
-    catch (error) { if (error.code === "ENOENT") return null; throw error; }
+    this.#checkDirectory();
     try {
-      const stat = fs.fstatSync(fd);
-      if (!stat.isFile() || stat.uid !== process.getuid() || (stat.mode & 0o077) || stat.size > 4 * 1024 * 1024) throw fail("REQUEST_RECORD_INVALID", "Invalid reply record");
-      return JSON.parse(fs.readFileSync(fd, "utf8"));
-    } finally { fs.closeSync(fd); }
+      const existing = readRecord(file, "reply record");
+      if (value !== undefined) syncPath(this.directory);
+      return existing;
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      if (value === undefined) return null;
+    }
+    try { writeRecord(file, value, { replace: false, durable: true, sizeError: "REQUEST_REPLY_TOO_LARGE" }); }
+    catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      syncPath(this.directory);
+    }
+    return readRecord(file, "reply record");
   }
 
   active(record) {
@@ -153,12 +222,8 @@ export class RequestStore {
   }
 
   pending(target) {
-    try {
-      return fs.readdirSync(this.directory).filter(name => UUID.test(name.slice(0, -5)) && name.endsWith('.json'))
-        .map(name => this.read(name.slice(0, -5)))
-        .filter(row => row.durable && row.target === target && !row.finished && row.delivery === 'not-sent' && typeof row.payload === 'string')
-        .sort((a, b) => (a.sequence ?? a.createdAt) - (b.sequence ?? b.createdAt));
-    } catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+    return [...this.#records()].filter(row => row.target === target && isPending(row))
+      .sort((a, b) => a.sequence - b.sequence);
   }
 
   async acquire(record, { timeoutMs, onProgress = () => {}, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
@@ -176,7 +241,10 @@ export class RequestStore {
       const ids = fs.readFileSync(queue, "utf8").split("\n").filter(Boolean);
       const index = ids.indexOf(record.requestId);
       if (index < 0) throw fail("REQUEST_QUEUE_INVALID", "Request ticket is missing");
-      const ahead = ids.slice(0, index).some(id => { const row = this.read(id); return !row.transmissionFinished && this.active(row); });
+      const ahead = ids.slice(0, index).some(id => {
+        const row = UUID.test(id) ? this.#readQueueEntry(id) : null;
+        return row && !row.transmissionFinished && this.active(row);
+      });
       if (!ahead) {
         if (Date.now() >= deadline) throw fail("TARGET_BUSY_TIMEOUT", "Local request queue timed out; message was not sent");
         return deadline - Date.now();

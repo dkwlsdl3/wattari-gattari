@@ -125,10 +125,10 @@ test('dead submitted workers do not exhaust target capacity and result closes re
 
 test('disk and launch failures never return acceptance; launch failure retains one recoverable request', async t => {
   const { store, delivery } = setup(t);
-  const original = store.update.bind(store);
-  store.update = () => { throw Object.assign(Error('disk full'), { code: 'ENOSPC' }); };
+  const publish = t.mock.method(fs, 'linkSync', () => { throw Object.assign(Error('disk full'), { code: 'ENOSPC' }); });
   await assert.rejects(delivery.enqueue(session.id, 'not stored'), { code: 'ENOSPC' });
-  store.update = original;
+  publish.mock.restore();
+  assert.deepEqual(fs.readdirSync(store.directory), ['delivery-capacity.lock']);
   delivery.launch = async () => { throw Object.assign(Error('cannot spawn'), { code: 'DELIVERY_LAUNCH_FAILED' }); };
   let id;
   await assert.rejects(delivery.enqueue(session.id, 'stored'), error => {
@@ -141,6 +141,57 @@ test('disk and launch failures never return acceptance; launch failure retains o
   await assert.rejects(delivery.enqueue(session.id, 'x'.repeat(64001)), { code: 'MESSAGE_INVALID' });
   fs.chmodSync(store.file(id), 0o644);
   assert.throws(() => store.read(id), { code: 'REQUEST_RECORD_INVALID' });
+});
+
+test('expired and malformed records do not prevent new messages from being dispatched', async t => {
+  const sent = [];
+  const { store, bridge, delivery } = setup(t, { async send(_session, body) { sent.push(body); return { delivery: 'accepted' }; } });
+  const malformed = '11111111-1111-1111-1111-111111111111';
+  fs.writeFileSync(store.file(malformed), '{', { mode: 0o600 });
+  const old = [];
+  const createdAt = Date.now() - 1000;
+  const clock = t.mock.method(Date, 'now', () => createdAt);
+  for (let index = 0; index < 16; index++) {
+    const target = { ...session, id: `codex:aaaaaaaa-aaaa-aaaa-aaaa-${String(index).padStart(12, '0')}` };
+    old.push(store.create(target, { kind: 'send', queued: {
+      payload: 'expired', sequence: index + 1, waitTimeoutMs: 1, replyTimeoutMs: 1000,
+    } }));
+  }
+  clock.mock.restore();
+  const fresh = await delivery.enqueue(session.id, 'send me');
+  await drainMessages({ store, target: session.id, bridge });
+  assert.deepEqual(sent, ['send me']);
+  assert.equal(store.read(fresh.requestId).finished, true);
+  for (const row of old) {
+    const expired = store.read(row.requestId);
+    assert.equal(expired.finished, true);
+    assert.equal(expired.payload, undefined);
+    assert.equal(expired.error.code, 'TARGET_BUSY_TIMEOUT');
+  }
+  assert.throws(() => store.read(malformed), SyntaxError);
+});
+
+test('large replies stay in the answer file and oversized answers leave the queue usable', async t => {
+  let reply = 'a'.repeat(4 * 1024 * 1024 - 192);
+  const { store, bridge, delivery } = setup(t, { async ask(_session, _body, { onProgress }) {
+    onProgress({ state: 'submitting', delivery: 'unknown' });
+    onProgress({ state: 'submitted', delivery: 'accepted', turnId: 'original' });
+    onProgress({ state: 'replied', delivery: 'accepted', reply });
+    return { reply };
+  } });
+  const deliverAsk = async () => {
+    const { requestId } = await delivery.enqueue(session.id, 'question', { kind: 'ask' });
+    await drainMessages({ store, target: session.id, bridge });
+    return requestId;
+  };
+  const valid = await deliverAsk();
+  assert.equal(store.read(valid).reply, undefined);
+  assert.equal((await bridge.result(valid)).reply, reply);
+  reply += 'a'.repeat(192);
+  const invalid = await deliverAsk();
+  assert.equal(store.reply(invalid), null);
+  await assert.rejects(delivery.wait(invalid), { code: 'REQUEST_REPLY_TOO_LARGE' });
+  assert.equal((await delivery.enqueue(session.id, 'next message')).delivery, 'local-queued');
 });
 
 test('answer is durable before notification and notification failure cannot replace it', async t => {
