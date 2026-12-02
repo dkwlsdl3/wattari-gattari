@@ -390,8 +390,10 @@ GIF generation requires [VHS](https://github.com/charmbracelet/vhs), `ttyd`,
 `ffmpeg`, and the `Noto Sans Mono CJK KR` font. See the
 [testing procedure](docs/testing-plan.md) for coverage boundaries and mutation tests.
 
-Diagnostics go to `~/.local/state/wattari-gattari/events.jsonl` without conversation
-content. [integrations/](integrations/) contains logrotate and systemd files for 30-day retention.
+Diagnostics go to `${XDG_STATE_HOME:-~/.local/state}/wattari-gattari/events.jsonl` without
+conversation content. In the [logrotate template](integrations/logrotate/waga.conf.in),
+replace `@STATE_HOME@` with that state root and fill in the account placeholders.
+Save it as `${XDG_CONFIG_HOME:-~/.config}/wattari-gattari/logrotate.conf` for the user service.
 
 ## License
 

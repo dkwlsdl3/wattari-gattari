@@ -399,8 +399,10 @@ GIF 생성에는 [VHS](https://github.com/charmbracelet/vhs), `ttyd`, `ffmpeg`,
 `Noto Sans Mono CJK KR` 폰트가 필요합니다. 검증 범위와 변이 테스트는
 [테스트 절차](docs/testing-plan.md)를 참고하십시오.
 
-진단 로그는 `~/.local/state/wattari-gattari/events.jsonl`에 기록하며 대화 내용은
-포함하지 않습니다. [integrations/](integrations/)에 30일 보존용 logrotate·systemd 설정이 있습니다.
+진단 로그는 `${XDG_STATE_HOME:-~/.local/state}/wattari-gattari/events.jsonl`에 기록하며
+대화 내용은 제외합니다. [logrotate 설정 예시](integrations/logrotate/waga.conf.in)의
+`@STATE_HOME@`은 위 상태 경로의 루트로, 나머지 자리표시자는 계정 정보로 바꾸세요.
+완성한 설정은 사용자 서비스가 읽는 `${XDG_CONFIG_HOME:-~/.config}/wattari-gattari/logrotate.conf`에 둡니다.
 
 ## 라이선스
 

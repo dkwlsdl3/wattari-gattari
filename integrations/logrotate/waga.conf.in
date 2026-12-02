@@ -1,4 +1,4 @@
-@HOME@/.local/state/wattari-gattari/events.jsonl {
+"@STATE_HOME@/wattari-gattari/events.jsonl" {
     daily
     rotate 30
     maxage 30
@@ -11,7 +11,7 @@
     create 0600 @USER@ @GROUP@
 }
 
-@HOME@/.codex/app-server-daemon/app-server.stderr.log {
+"@HOME@/.codex/app-server-daemon/app-server.stderr.log" {
     daily
     rotate 30
     maxage 30
