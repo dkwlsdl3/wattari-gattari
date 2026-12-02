@@ -7,10 +7,11 @@ export async function workspaceEvidence(node) {
   const options = { cwd: node.workspace, maxBuffer: 8 * 1024 * 1024, timeout: 10000 };
   const revision = (await exec('git', ['rev-parse', 'HEAD'], options)).stdout.trim();
   const diff = (await exec('git', ['diff', '--binary', 'HEAD'], options)).stdout;
+  const untracked = (await exec('git', ['ls-files', '--others', '--exclude-standard', '-z'], options)).stdout.split('\0').filter(Boolean);
   const files = [];
-  for (const relative of [...new Set([...node.outputs, ...node.inputs.map(input => input.path)])].sort()) {
+  for (const relative of [...new Set([...node.outputs, ...node.inputs.map(input => input.path), ...untracked])].sort()) {
     const file = `${node.workspace}/${relative}`;
-    // git diff covers tracked checker/source changes; hashes also cover new declared artifacts.
+    // The diff covers tracked files; hashes also cover declared and untracked inputs.
     try { const stat = await fs.lstat(file); if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 1024 * 1024) throw Error('검증 파일 형식 변경'); files.push([relative, hash(await fs.readFile(file))]); }
     catch (error) { if (error.code !== 'ENOENT') throw error; files.push([relative, null]); }
   }

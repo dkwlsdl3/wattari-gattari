@@ -80,17 +80,20 @@ console.log(JSON.stringify({session_id:args[args.indexOf('--session-id')+1],resu
   });
 }
 
-test('resuming an uncertain final attempt never submits another worker', async t => {
-  const f = await fixture(t, { ...manifest, maxAttempts: 1, nodes: [manifest.nodes[0]] });
-  let calls = 0;
-  const processRunner = async () => { calls++; return { exitCode: null, stdout: '', stderr: 'uncertain delivery' }; };
-  const first = await runWorkflow(f.file, { ...f.options, sample: capacity, processRunner });
-  assert.equal(first.nodes[0].attempts.length, 1);
-  assert.equal(first.nodes[0].state, 'interrupted');
-  const resumed = await runWorkflow(f.file, { ...f.options, resume: first.id, sample: capacity, processRunner });
-  assert.equal(calls, 1); assert.equal(resumed.state, 'needs-replan');
-  assert.equal(resumed.nodes[0].state, 'needs-replan'); assert.equal(resumed.nodes[0].attempts.length, 1);
-});
+for (const maxAttempts of [1, 5]) {
+  test(`resuming a recorded uncertain attempt does not submit another worker (limit ${maxAttempts})`, async t => {
+    const f = await fixture(t, { ...manifest, maxAttempts, nodes: [manifest.nodes[0]] });
+    let calls = 0;
+    const processRunner = async () => { calls++; return { exitCode: null, stdout: '', stderr: 'uncertain delivery' }; };
+    const first = await runWorkflow(f.file, { ...f.options, sample: capacity, processRunner });
+    assert.equal(first.nodes[0].attempts.length, 1);
+    assert.equal(first.nodes[0].state, 'interrupted');
+    const resumed = await runWorkflow(f.file, { ...f.options, resume: first.id, sample: capacity, processRunner });
+    assert.equal(calls, 1);
+    assert.equal(resumed.state, maxAttempts === 1 ? 'needs-replan' : 'interrupted');
+    assert.equal(resumed.nodes[0].attempts.length, 1);
+  });
+}
 
 test('missing project dependencies stop before any model call instead of entering a repair loop', async t => {
   const f=await fixture(t),native=fakeAgents();
@@ -256,16 +259,35 @@ test('changed check implementation invalidates the passed revision and prevents 
   assert.equal(native.calls.get('a'), 1);
 });
 
+test('a checker that adds an untracked workspace file cannot certify the changed target', async t => {
+  const spec = { ...manifest, maxAttempts: 1, nodes: [{ ...manifest.nodes[0], check: [process.execPath, '-e', "require('node:fs').writeFileSync('untracked-input.json','{}')"] }] };
+  const f = await fixture(t, spec), native = fakeAgents();
+  const run = await runWorkflow(f.file, { ...f.options, sample: capacity, processRunner: native.run });
+  assert.equal(run.state, 'needs-replan');
+  assert.match(run.nodes[0].attempts[0].check.stderr, /검사 실행 중/);
+  assert.equal(run.nodes[0].attempts[0].passed, false);
+});
+
 test('two disjoint edits can overlap, dependencies wait for verified artifacts, and resource peaks are recorded', async t => {
   const f = await fixture(t, { ...manifest, maxParallel: 2 }), native = fakeAgents({ failFirstB: false });
-  let active = 0, peak = 0;
+  const arrivals = new Set();
+  const both = Promise.withResolvers();
   const processRunner = async (argv, options) => {
-    if (argv[0] !== 'claude') return native.run(argv, options);
-    active++; peak = Math.max(peak, active);
-    try { await wait(50); return await native.run(argv, options); } finally { active--; }
+    const id = path.basename(options.cwd);
+    if (argv[0] === 'claude' && !argv.includes('--json-schema') && ['waga-proof-a', 'waga-proof-b'].includes(id)) {
+      arrivals.add(id);
+      if (arrivals.size === 2) both.resolve();
+      let timeout;
+      try {
+        await Promise.race([both.promise, new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(Error('두 독립 작업자가 함께 시작되지 않았습니다.')), 5000);
+        })]);
+      } finally { clearTimeout(timeout); }
+    }
+    return native.run(argv, options);
   };
   const run = await runWorkflow(f.file, { ...f.options, sample: capacity, processRunner });
-  assert.equal(run.state, 'review_required'); assert.equal(peak, 2); assert.equal(run.metrics.minAvailableGiB, 20); assert.ok(run.metrics.samples > 0);
+  assert.equal(run.state, 'review_required'); assert.equal(arrivals.size, 2); assert.equal(run.metrics.minAvailableGiB, 20); assert.ok(run.metrics.samples > 0);
   assert.equal(await fs.readFile(path.join(run.nodes[2].workspace, 'a.mjs'), 'utf8'), 'export default 2;\n');
 });
 
@@ -275,6 +297,13 @@ test('permission denial waits for user judgement without automatic repair calls'
     calls++; return { exitCode: 0, stdout: JSON.stringify({ session_id: argv[argv.indexOf('--session-id') + 1], result: 'Denied', permission_denials: [{ tool_name: 'Write' }] }), stderr: '' };
   } });
   assert.equal(calls, 1); assert.equal(run.nodes[0].state, 'permission-wait'); assert.equal(run.nodes[0].attempts[0].failure.action, 'wait');
+  const response = await fetch(`${f.web.origin}/api/runs/${run.id}/control`, {
+    method: 'POST', headers: { Cookie: `waga_web=${f.web.url.split('#')[1]}`, Origin: f.web.origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'stop' }),
+  });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).state, 'stopped');
+  assert.equal(f.store.read(run.id).state, 'stopped');
 });
 
 test('a changing patch with the identical failing behavioral check is still stopped as no progress', async t => {
@@ -300,6 +329,23 @@ test('lost HTTP acknowledgement replays the saved event ID and recovers a comple
   const saved = f.store.read(f.store.list(f.repo)[0].id); assert.equal(saved.nodes[0].state, 'passed');
   const resumed = await runWorkflow(f.file, { ...f.options, resume: saved.id, sample: capacity, processRunner: native.run });
   assert.equal(resumed.state, 'review_required'); assert.equal(native.calls.get('a'), 1); assert.equal(resumed.nodes[0].attempts.length, 1);
+});
+
+test('an HTTP 409 rejects a saved event without keeping the run stuck on its journal', async t => {
+  const f = await fixture(t, { ...manifest, nodes: [manifest.nodes[0]] }), native = fakeAgents();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    if (String(url).endsWith('/events') && JSON.parse(options.body).type === 'start') {
+      return Response.json({ error: { message: 'definite event rejection' } }, { status: 409 });
+    }
+    return originalFetch(url, options);
+  };
+  try { await assert.rejects(runWorkflow(f.file, { ...f.options, sample: capacity, processRunner: native.run }), { status: 409 }); }
+  finally { globalThis.fetch = originalFetch; }
+  const saved = f.store.read(f.store.list(f.repo)[0].id);
+  assert.equal(saved.state, 'needs-replan');
+  await assert.rejects(fs.access(path.join(f.options.root, saved.id, 'pending-event.json')), { code: 'ENOENT' });
+  assert.equal(native.calls.size, 0);
 });
 
 test('a check which changes its own target cannot certify the changed result', async t => {

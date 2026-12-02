@@ -1,20 +1,25 @@
 import fs from 'node:fs/promises';
+import { closeSync, ftruncateSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { acquireFileLock } from './file-lock.mjs';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 export async function readJson(file) { try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch (error) { if (error.code === 'ENOENT') return null; throw error; } }
 export function alive(pid) { if (!Number.isInteger(pid) || pid < 1) return true; try { process.kill(pid, 0); return true; } catch (error) { return error.code !== 'ESRCH'; } }
 export async function acquireLock(file) {
-  try { const handle = await fs.open(file, 'wx', 0o600); await handle.writeFile(String(process.pid)); return handle; }
-  catch (error) {
-    if (error.code !== 'EEXIST') throw error;
-    const guard = await fs.open(`${file}.recover`, 'wx', 0o600).catch(error => { if (error.code === 'EEXIST') throw Object.assign(Error('다른 실행기가 잠금을 복구 중입니다.'), { code: 'EBUSY' }); throw error; });
-    try {
-      const owner = Number(await fs.readFile(file, 'utf8'));
-      if (alive(owner)) throw Object.assign(Error('실행 잠금의 소유 프로세스가 살아 있거나 확인되지 않습니다.'), { code: 'EBUSY' });
-      await fs.unlink(file);
-      const handle = await fs.open(file, 'wx', 0o600); await handle.writeFile(String(process.pid)); return handle;
-    } finally { await guard.close(); await fs.rm(`${file}.recover`, { force: true }); }
+  const busy = () => Object.assign(Error('실행 잠금의 소유 프로세스가 살아 있거나 확인되지 않습니다.'), { code: 'EBUSY' });
+  let fd;
+  try { fd = acquireFileLock(file, { nonblocking: true }); }
+  catch (error) { if (error.code === 'FILE_LOCK_BUSY') throw busy(); throw error; }
+  try {
+    // Old locks carried a PID. A live legacy runner still owns its marker.
+    const owner = readFileSync(fd, 'utf8').trim();
+    if (owner && alive(Number(owner))) throw busy();
+    if (owner) ftruncateSync(fd, 0);
+    return { close: () => closeSync(fd) };
+  } catch (error) {
+    closeSync(fd);
+    throw error;
   }
 }
 export async function durableProcess(file, argv, { cwd, env = {}, targetFingerprint, reserveGiB = 6, maxCpuPercent = 80, poolDirectory = path.join(path.dirname(file), "slots"), monitor = async () => {}, intervalMs = 1000, timeoutMs = 180000 } = {}) {

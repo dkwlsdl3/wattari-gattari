@@ -16,6 +16,9 @@ export function artifactPath(value) {
   if (typeof value !== "string" || value.length > 500 || value.includes("\\") || value.split("/").some(part => !part || part === "." || part === "..") || value.startsWith(".git/" ) || value === ".git") throw fail(400, "산출물에는 저장소 안의 상대 파일 경로가 필요합니다.");
   return value;
 }
+export function isDecisionValue(value) {
+  return value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value);
+}
 export function validateRun(input) {
   if (input?.workId !== undefined && !validId(input.workId)) throw fail(400, "연결할 작업 ID를 확인해 주세요.");
   if (!input || !Array.isArray(input.nodes) || !input.nodes.length || input.nodes.length > 50) throw fail(400, "작업은 1~50개가 필요합니다.");
@@ -38,7 +41,7 @@ export function validateRun(input) {
     let when;
     if (node.when !== undefined) {
       const value = node.when;
-      if (!value || typeof value !== 'object' || !['string', 'number', 'boolean'].includes(typeof value.equals) && value.equals !== null || typeof value.equals === 'number' && !Number.isFinite(value.equals)) throw fail(400, '분기 조건에는 JSON의 단일 필드와 비교 값이 필요합니다.');
+      if (!value || typeof value !== 'object' || !isDecisionValue(value.equals)) throw fail(400, '분기 조건에는 JSON의 단일 필드와 비교 값이 필요합니다.');
       when = { from: text(value.from, 64), path: artifactPath(value.path), field: text(value.field, 100), equals: value.equals };
       if (!inputs.some(item => item.from === when.from && item.path === when.path)) inputs.push({ from: when.from, path: when.path });
     }
@@ -122,6 +125,8 @@ export class RunStore {
     } else if (["pause", "resume", "stop"].includes(input.action)) {
       if (["approved", "review_required"].includes(row.state)) throw fail(409, "종료된 실행입니다.");
       row.control = ({ pause: "pause", resume: "run", stop: "stop" })[input.action];
+      // A permission-waiting run has already written its end event.
+      if (input.action === "stop" && row.state === "waiting-user") row.state = "stopped";
     } else if (input.action === "resources") {
       row.resources = validateRun({ title: row.title, nodes: row.nodes, resources: input.resources }).resources;
     } else throw fail(400, "지원하지 않는 실행 제어입니다.");
@@ -144,7 +149,7 @@ export class RunStore {
     else if (input.type === 'decision') {
       const source = node?.when && row.nodes.find(other => other.id === node.when.from);
       const artifact = source?.attempts.at(-1)?.artifacts?.find(item => item.path === node.when.path);
-      if (!node || ['passed', 'skipped'].includes(node.state) || source?.state !== 'passed' || !artifact?.sha256 || input.sha256 !== artifact.sha256 || !Object.hasOwn(input, 'value') || !['string','number','boolean'].includes(typeof input.value) && input.value !== null) throw fail(409, '검증된 선행 JSON 산출물로 분기해야 합니다.');
+      if (!node || ['passed', 'skipped'].includes(node.state) || source?.state !== 'passed' || !artifact?.sha256 || input.sha256 !== artifact.sha256 || !isDecisionValue(input.value)) throw fail(409, '검증된 선행 JSON 산출물로 분기해야 합니다.');
       const selected = input.value === node.when.equals;
       node.decision = { ...node.when, value: input.value, sha256: input.sha256, selected, at: Date.now() };
       if (!selected) { node.state = 'skipped'; node.blockedReason = `조건 제외: ${node.when.path}의 ${node.when.field} = ${JSON.stringify(input.value)} (필요: ${JSON.stringify(node.when.equals)})`; }

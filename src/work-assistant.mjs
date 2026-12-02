@@ -136,7 +136,7 @@ export class WorkAssistant {
     const argv = work.session.provider === 'codex' ? ['codex', ...codexArguments({ prompt, model: 'gpt-6.1-sol', role: 'scan', review: true, schemaFile })]
       : ['claude', ...claudeArguments({ prompt, role: 'scan', review: true, schema, model: 'haiku', name: `waga-proof-analysis-${analysis.id}` })];
     const result = await this.processRunner(jobFile, existing?.argv ?? argv, { cwd: work.session.cwd, reserveGiB: 6, maxCpuPercent: 80, timeoutMs: 120000, poolDirectory: path.join(this.root, 'slots') });
-    if (result.exitCode !== 0 || result.failure || result.truncated) throw Error(result.failure || '작업 정리 모델이 정상 응답하지 않았습니다. 자동 재시도하지 않습니다.');
+    if (result.exitCode !== 0 || result.failure || (result.truncated && !result.codex)) throw Error(result.failure || '작업 정리 모델이 정상 응답하지 않았습니다. 자동 재시도하지 않습니다.');
     let value, usage, costUsd, sessionId;
     if (work.session.provider === 'codex') {
       const parsed = codexResult(result, 'gpt-6.1-sol', false, { summaryLimit: 64000 }); if (parsed.exitCode !== 0) throw Error('Codex 작업 정리 결과를 확인할 수 없습니다.');

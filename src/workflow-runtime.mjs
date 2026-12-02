@@ -1,11 +1,11 @@
-import { codexArguments, codexResult, reviewSchema } from "./workflow-provider.mjs";
+import { codexArguments, codexEventReader, codexResult, reviewSchema } from "./workflow-provider.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { artifactPath, validateRun, dependenciesReady } from "./run-store.mjs";
+import { artifactPath, validateRun, dependenciesReady, isDecisionValue } from "./run-store.mjs";
 import { sampleResources, hasCapacity } from "./resource-gate.mjs";
 import { workspaceEvidence, staleNodes } from "./workflow-evidence.mjs";
 import { acquireLock, durableProcess, readJson } from "./workflow-recovery.mjs";
@@ -39,14 +39,17 @@ export function claudeArguments({ prompt, model, review = false, name, sessionId
     "--setting-sources", "", "--settings", JSON.stringify({ disableAllHooks: true, autoMemoryEnabled: false }), "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
     "--permission-mode", "dontAsk", "--tools", tools.join(","), "--allowedTools", tools.join(","), ...(review ? ["--json-schema", JSON.stringify(schema)] : []), "--", prompt];
 }
-export async function guardedProcess(argv, { cwd, env = {}, monitor = async () => {}, timeoutMs = 180000, intervalMs = 1000, scope = true } = {}) {
+export async function guardedProcess(argv, { cwd, env = {}, monitor = async () => {}, timeoutMs = 180000, intervalMs = 1000, scope = true, codexJson = argv[0] === 'codex' && argv[1] === 'exec' && argv.includes('--json') } = {}) {
   const started = Date.now();
   const unit = `waga-run-${crypto.randomUUID()}`;
   const command = scope && process.platform === "linux" ? ["systemd-run", "--user", "--scope", "--quiet", `--unit=${unit}`, "-p", "MemoryMax=1536M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=200%", "-p", "IOWeight=10", "nice", "-n", "15", ...argv] : argv;
   const child = spawn(command[0], command.slice(1), { cwd, env: { ...process.env, CARGO_BUILD_JOBS: "1", RAYON_NUM_THREADS: "1", ...env }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   let stdout = "", stderr = "", truncated = false, failure, running = true, busy = false;
   const collect = (previous, piece) => { const all = previous + piece.toString("utf8"); if (all.length > 64000) truncated = true; return all.slice(0, 64000); };
-  child.stdout.on("data", piece => { stdout = collect(stdout, piece); }); child.stderr.on("data", piece => { stderr = collect(stderr, piece); });
+  const codex = codexJson ? codexEventReader() : null;
+  child.stdout.setEncoding('utf8');
+  child.stdout.on("data", piece => { codex?.write(piece); stdout = collect(stdout, piece); });
+  child.stderr.on("data", piece => { stderr = collect(stderr, piece); });
   const kill = signal => { if (!running) return; if (scope && process.platform === "linux") void exec("systemctl", ["--user", "kill", `--signal=${signal}`, `${unit}.scope`]).catch(() => {}); try { process.kill(-child.pid, signal); } catch (error) { if (error.code !== "ESRCH") failure ??= error.message; } };
   let hardKill;
   const timer = setInterval(async () => {
@@ -56,7 +59,7 @@ export async function guardedProcess(argv, { cwd, env = {}, monitor = async () =
     finally { busy = false; }
   }, intervalMs);
   return await new Promise(resolve => {
-    const done = result => { running = false; clearInterval(timer); clearTimeout(hardKill); resolve({ ...result, stdout, stderr, truncated, failure: failure ?? result.failure, durationMs: Date.now() - started }); };
+    const done = result => { if (!running) return; running = false; clearInterval(timer); clearTimeout(hardKill); resolve({ ...result, stdout, stderr, truncated, ...(codex ? { codex: codex.finish() } : {}), failure: failure ?? result.failure, durationMs: Date.now() - started }); };
     child.once("error", error => done({ exitCode: null, signal: null, failure: error.message }));
     child.once("close", (exitCode, signal) => done({ exitCode, signal }));
   });
@@ -101,13 +104,21 @@ export async function runWorkflow(manifestFile, { url = process.env.WAGA_WEB_URL
   const journal = path.join(home, "pending-event.json");
   let queue = Promise.resolve();
   const serial = action => { const next = queue.then(action); queue = next.catch(() => {}); return next; };
-  try { const pending = await readJson(journal); if (pending) { run = await request(`/api/runs/${run.id}/events`, pending); await fs.rm(journal); } }
-  catch (error) { await lockFd.close(); await fs.rm(lock, { force: true }); throw error; }
+  async function sendPending(input) {
+    try { run = await request(`/api/runs/${run.id}/events`, input); }
+    catch (error) {
+      // A rejection by the server confirms the event was not accepted.
+      if ([400, 404, 409, 413].includes(error.status)) await fs.rm(journal);
+      throw error;
+    }
+    await fs.rm(journal);
+    return run;
+  }
   const event = value => serial(async () => {
     if (await readJson(journal)) throw Error('저장된 이벤트의 회수 확인이 필요합니다.');
     const input = { eventId: crypto.randomUUID(), ...value };
     await fs.writeFile(journal, JSON.stringify(input), { mode: 0o600 });
-    run = await request(`/api/runs/${run.id}/events`, input); await fs.rm(journal); return run;
+    return sendPending(input);
   });
   const refresh = () => serial(async () => { run = await request(`/api/runs/${run.id}`); if (signal?.aborted || run.control === 'stop') throw Error('실행 중단 요청'); });
   let lastResource = 0;
@@ -162,6 +173,8 @@ export async function runWorkflow(manifestFile, { url = process.env.WAGA_WEB_URL
       summary: (native.result || result.stderr || result.failure || "응답 형식 미확인").slice(0, 8000), verdict: native.structured_output?.verdict, reason: native.structured_output?.reason?.slice(0, 2000) };
   }
   try {
+    const pending = await readJson(journal);
+    if (pending) await sendPending(pending);
     const stale = await staleNodes(run);
     if (stale.length) { await event({ type: 'invalidate', nodes: stale }); throw Error('검증 후 변경된 산출물이 있습니다. 자동 재실행 대신 재계획이 필요합니다.'); }
     if (run.nodes.some(node => node.state === 'stale')) throw Error('이전 검증이 무효입니다. 변경에 맞춰 새 실행을 계획해 주세요.');
@@ -246,12 +259,18 @@ export async function runWorkflow(manifestFile, { url = process.env.WAGA_WEB_URL
           if (!expected || hash(data) !== expected) throw Error('분기 자료가 검증 후 변경됐습니다.');
           const document = JSON.parse(data.toString('utf8'));
           if (!document || !Object.hasOwn(document, node.when.field)) throw Error('분기 자료에 선언된 JSON 필드가 없습니다.');
-          await event({ type: 'decision', nodeId: node.id, value: document[node.when.field], sha256: expected });
+          const value = document[node.when.field];
+          if (!isDecisionValue(value)) throw Error('분기 자료의 필드는 문자열·유한수·불리언·null이어야 합니다.');
+          await event({ type: 'decision', nodeId: node.id, value, sha256: expected });
           routed = true;
           if (run.nodes.find(other => other.id === node.id).state === 'skipped') remaining.delete(node.id);
         }
       }
-      const ready = run.nodes.filter(node => remaining.has(node.id) && !['needs-replan', 'stale', 'permission-wait'].includes(node.state) && dependenciesReady(node, run.nodes));
+      const ready = run.nodes.filter(node => remaining.has(node.id) && !['needs-replan', 'stale', 'permission-wait'].includes(node.state)
+        && dependenciesReady(node, run.nodes)
+        // An unrecorded attempt can recover its existing job. A recorded
+        // uncertain result must never create the subsequent attempt's job.
+        && (node.attempts.at(-1)?.failure?.action !== 'recover' || node.attempts.length >= run.maxAttempts));
       if (!ready.length) { if (routed) continue; break; }
       const batch = [];
       for (const node of ready) {
@@ -273,5 +292,5 @@ export async function runWorkflow(manifestFile, { url = process.env.WAGA_WEB_URL
     output.write(`실행 중단: ${error.message}\n`);
     try { if (await readJson(journal)) throw error; for (const node of run.nodes.filter(node => ["working", "checking", "verifying", "paused", "waiting-resource"].includes(node.state))) await event({ type: "phase", nodeId: node.id, state: "interrupted" }); await event({ type: "end", reason: error.message.slice(0, 2000), kind: error.kind ?? "uncertain" }); } catch { /* The last saved phase remains visible when transport is unavailable. */ }
     throw error;
-  } finally { await lockFd.close(); await fs.rm(lock, { force: true }); }
+  } finally { await lockFd.close(); }
 }

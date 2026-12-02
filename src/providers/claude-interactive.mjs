@@ -83,7 +83,7 @@ export class ClaudeInteractive {
     const file = path.join(directory, interactiveRetainedName(session.id));
     const lock = await acquireLock(file);
     try { return await this.#restart(session); }
-    finally { await lock.close(); await fs.unlink(file); }
+    finally { await lock.close(); }
   }
 
   async #restart(session) {
