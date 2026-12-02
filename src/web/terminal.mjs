@@ -10,6 +10,7 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
   let question = null, answered = "", connected = false, progress = "";
   let hasFrame = false, composingPaste = false;
   let theme = { background: "#11181d", foreground: "#e1e8ed" };
+  let font;
   const available = () => hasFrame && target === selected()?.id;
   const needsInput = () => available() && !question && !answered && selected()?.status === "needs-input";
   function syncInput() {
@@ -99,7 +100,7 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
       try {
         const { ticket } = await api(`sessions/${encodeURIComponent(session.id)}/terminal`, { observe });
         if (current !== generation) return;
-        terminal = new Terminal({ fontSize: 14, scrollback: 1000, screenReaderMode: true, disableStdin: true, theme });
+        terminal = new Terminal({ fontSize: 14, ...font, scrollback: 1000, screenReaderMode: true, disableStdin: true, theme });
         terminal.open(host);
         syncInput();
         const ws = new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/api/terminal?ticket=${encodeURIComponent(ticket)}`);
@@ -139,6 +140,13 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
   }
   return { open, disconnect: () => { release(); target = ""; }, observe: () => open({ observe: true }), progress: () => progress,
     setTheme(colors) { theme = colors; if (terminal) terminal.options.theme = colors; },
+    setFont(options) {
+      font = options;
+      // The page CSP blocks xterm's generated style elements. Supply its text style through the host.
+      host.style.fontFamily = options.fontFamily;
+      host.style.fontSize = `${options.fontSize}px`;
+      if (terminal) Object.assign(terminal.options, options);
+    },
     available, needsInput, syncInput, sync(id) { if (target && target !== id) { release(); target = ""; notify(""); } }, async sendText(value, record) {
     const id = selected()?.id;
     const ready = await open();

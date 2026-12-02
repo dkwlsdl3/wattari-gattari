@@ -14,7 +14,7 @@
     <button id="toggle-sessions" aria-expanded="false">세션 목록</button>
     <div id="provider-usage" aria-label="제공자 사용량"></div>
     <span id="connection" role="status">연결 중</span>
-    <button id="open-theme" type="button" aria-haspopup="dialog">설정</button>
+    <button id="open-settings" type="button" aria-haspopup="dialog">설정</button>
     <button id="refresh" aria-label="새로고침">↻</button>
   </header>
   <p id="notice" role="status" hidden></p>
@@ -87,27 +87,62 @@
       <button id="image-mark-apply" class="primary" type="button">적용</button>
     </div>
   </dialog>
-  <dialog id="theme-dialog" aria-labelledby="theme-heading">
-    <form id="theme-form">
-      <div class="theme-settings-body">
-        <h2 id="theme-heading">웹 설정</h2>
-        <div class="theme-selection">
-          <label for="theme-preset">테마</label>
-          <select id="theme-preset">
-            <optgroup id="theme-group-dark" label="어두운 테마"></optgroup>
-            <optgroup id="theme-group-light" label="밝은 테마"></optgroup>
-            <optgroup id="theme-group-product" label="개발 도구"></optgroup>
-          </select>
-          <a id="theme-source" target="_blank" rel="noopener noreferrer">색상 출처</a>
+  <dialog id="settings-dialog" aria-labelledby="settings-heading">
+    <form id="settings-form" novalidate>
+      <div class="settings-heading">
+        <h2 id="settings-heading">웹 설정</h2>
+        <div class="settings-tabs" role="tablist" aria-label="웹 설정 항목">
+          <button type="button" role="tab" id="theme-tab" aria-controls="theme-panel" aria-selected="true">테마</button>
+          <button type="button" role="tab" id="font-tab" aria-controls="font-panel" aria-selected="false" tabindex="-1">글꼴</button>
         </div>
-        <div class="theme-preview" aria-label="테마 미리보기">
-          <span>대화 본문</span><strong>강조</strong><code>코드</code><span class="theme-link">링크</span>
-        </div>
-        <div id="theme-colors" aria-label="사용자 지정 색상"></div>
+      </div>
+      <div class="settings-body">
+        <section id="theme-panel" role="tabpanel" aria-labelledby="theme-tab">
+          <div class="theme-selection">
+            <label for="theme-preset">테마</label>
+            <select id="theme-preset">
+              <optgroup id="theme-group-dark" label="어두운 테마"></optgroup>
+              <optgroup id="theme-group-light" label="밝은 테마"></optgroup>
+              <optgroup id="theme-group-product" label="개발 도구"></optgroup>
+            </select>
+            <a id="theme-source" target="_blank" rel="noopener noreferrer">색상 출처</a>
+          </div>
+          <div class="theme-preview" aria-label="테마 미리보기">
+            <span>대화 본문</span><strong>강조</strong><code>코드</code><span class="theme-link">링크</span>
+          </div>
+          <div id="theme-colors" aria-label="사용자 지정 색상"></div>
+        </section>
+        <section id="font-panel" role="tabpanel" aria-labelledby="font-tab" hidden>
+          <fieldset class="font-fields">
+            <legend>대화</legend>
+            <label for="body-family">글꼴</label>
+            <select id="body-family" name="bodyFamily" required></select>
+            <div class="font-metrics">
+              <label>크기 (px)<input type="number" id="body-size" name="bodySize" min="12" max="28" step="1" placeholder="기본"></label>
+              <label>자간 (px)<input type="number" id="body-spacing" name="bodySpacing" min="-1" max="3" step="0.1" value="0" required></label>
+            </div>
+          </fieldset>
+          <fieldset class="font-fields">
+            <legend>코드·터미널</legend>
+            <label for="code-family">글꼴</label>
+            <select id="code-family" name="codeFamily" required></select>
+            <div class="font-metrics">
+              <label>크기 (px)<input type="number" id="code-size" name="codeSize" min="10" max="28" step="1" placeholder="기본"></label>
+              <label>자간 (px)<input type="number" id="code-spacing" name="codeSpacing" min="-1" max="3" step="1" value="0" required></label>
+            </div>
+          </fieldset>
+          <div class="font-preview" aria-label="글꼴 미리보기">
+            <p>표시한 부분을 확인하고 다음 작업을 이어가겠습니다.</p>
+            <pre><code>$ git status --short
+ M src/web/app.mjs</code></pre>
+          </div>
+          <p class="muted font-note">이 기기에 없는 글꼴은 같은 계열의 기본 글꼴로 표시됩니다.</p>
+        </section>
       </div>
       <div class="actions">
         <button id="theme-reset" type="button">테마 기본값</button>
-        <button id="theme-cancel" type="button">취소</button>
+        <button id="font-reset" type="button" hidden>글꼴 기본값</button>
+        <button id="settings-cancel" type="button">취소</button>
         <button class="primary">저장</button>
       </div>
     </form>

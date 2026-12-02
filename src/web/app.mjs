@@ -4,7 +4,7 @@ import { DraftStore } from "./drafts.mjs";
 import { conversationItems, mergeMessages } from "./conversation.mjs";
 import { initHistoryStream } from "./history-stream.mjs";
 import { formatCommand, formatMarkdown, formatToolOutput } from "./format.mjs";
-import { initThemeSettings } from "./theme.mjs";
+import { initSettings } from "./settings.mjs";
 import { initImageEditor } from "./image-editor.mjs";
 const $ = selector => document.querySelector(selector);
 const nativeStates = { "needs-input": "입력 대기", error: "오류", working: "작업 중", idle: "대기 중", done: "완료", unavailable: "연결 불가" };
@@ -653,5 +653,8 @@ document.addEventListener("visibilitychange", () => {
   else if (session()) openControls();
 });
 window.addEventListener("pagehide", () => { historyStream.close(); controls.disconnect(); });
-initThemeSettings(browserStorage, colors => controls.setTheme({ background: colors.bg, foreground: colors.text }));
+initSettings(browserStorage, {
+  onColors: colors => controls.setTheme({ background: colors.bg, foreground: colors.text }),
+  onFont: font => { controls.setFont(font); resizeComposer(); },
+});
 void start();

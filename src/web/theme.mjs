@@ -87,8 +87,6 @@ function loadSettings(storage) {
 }
 
 export function initThemeSettings(storage, onColors) {
-  const dialog = document.getElementById("theme-dialog");
-  const form = document.getElementById("theme-form");
   const select = document.getElementById("theme-preset");
   const source = document.getElementById("theme-source");
   const reset = document.getElementById("theme-reset");
@@ -160,11 +158,6 @@ export function initThemeSettings(storage, onColors) {
     for (const [key, color, hex] of inputs) color.value = hex.value = colors[key];
     updateSelection();
   }
-  document.getElementById("open-theme").addEventListener("click", () => {
-    draft = saved;
-    updateForm();
-    dialog.showModal();
-  });
   select.addEventListener("change", () => {
     draft = { ...draft, preset: select.value };
     updateForm();
@@ -175,13 +168,15 @@ export function initThemeSettings(storage, onColors) {
     updateForm();
     apply(draft);
   });
-  form.addEventListener("submit", event => {
-    event.preventDefault();
-    saved = draft;
-    try { storage.setItem(storageKey, JSON.stringify(saved)); } catch { /* Keep the theme active on this page. */ }
-    dialog.close();
-  });
-  document.getElementById("theme-cancel").addEventListener("click", () => dialog.close());
-  dialog.addEventListener("close", () => apply(saved));
-  apply(saved);
+  return {
+    restore() {
+      draft = saved;
+      updateForm();
+      apply(saved);
+    },
+    save() {
+      saved = draft;
+      try { storage.setItem(storageKey, JSON.stringify(saved)); } catch { /* Keep the theme active on this page. */ }
+    },
+  };
 }
