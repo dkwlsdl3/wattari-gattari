@@ -27,6 +27,7 @@ let filter = "all", moving = false, actionTarget = "", sidebarKey = "", sessionV
 const collapsed = new Set(), scrollPositions = new Map();
 const formattedText = new WeakMap();
 let attachmentPicker, uploading, attachmentFeedback;
+let composerFiles = [];
 const pendingImages = new Map();
 const editableImageTypes = new Set(["image/png", "image/jpeg", "image/webp"]);
 try {
@@ -299,7 +300,7 @@ function attachmentMessage(text, files) {
 }
 function renderAttachment() {
   const key = recipientKey(), input = $("#message"), status = $("#attachment-status");
-  const text = attachmentMessage(input.value, drafts.getFiles(key));
+  const text = attachmentMessage(input.value, composerFiles);
   const tooLong = text.length > input.maxLength;
   $("#attach").disabled = !localSession() || sending || Boolean(uploading);
   $("#send").disabled = !localSession() || sending || uploading === key || !text || tooLong;
@@ -312,6 +313,7 @@ function renderAttachment() {
 }
 function renderAttachmentList() {
   const list = $("#draft-attachments"), key = recipientKey(), files = drafts.getFiles(key);
+  composerFiles = files;
   const pending = uploading === key ? [...pendingImages.values()] : [];
   list.replaceChildren(...files.map(file => {
     const item = el("li"), name = el("span", file.name), remove = el("button", "×", "attachment-remove");
@@ -825,6 +827,11 @@ $("#query-form").addEventListener("drop", event => {
   event.preventDefault();
   void saveAttachments(files, attachmentTarget());
 });
+window.addEventListener("storage", event => {
+  if (event.storageArea !== browserStorage || event.key !== drafts.storageKey(recipientKey())) return;
+  renderAttachmentList();
+  renderAttachment();
+});
 $("#message").addEventListener("input", () => { resizeComposer(); drafts.set(recipientKey(), $("#message").value); renderAttachment(); });
 $("#message").addEventListener("keydown", event => {
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (!$("#send").disabled) $("#query-form").requestSubmit(); }
@@ -833,7 +840,7 @@ $("#query-form").addEventListener("submit", async event => {
   event.preventDefault();
   if ($("#send").disabled) return;
   const input = $("#message"), text = input.value, recipient = recipientKey();
-  const files = drafts.getFiles(recipient), message = attachmentMessage(text, files);
+  const files = composerFiles, message = attachmentMessage(text, files);
   const attachments = files.filter(file => file.preview).map(file => file.path);
   const id = localSession().id;
   sending = true; renderDetail();

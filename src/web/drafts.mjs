@@ -20,6 +20,7 @@ export class DraftStore {
       }
     } catch { /* Storage may be unavailable. In-memory drafts still work. */ }
   }
+  storageKey(key) { return `${this.key}:${key}`; }
   get(key) {
     const text = this.#read(key)?.text;
     return typeof text === "string" && text ? text.slice(0, 16000) : undefined;
@@ -36,7 +37,7 @@ export class DraftStore {
   #read(key) {
     if (this.unsaved.has(key)) return this.unsaved.get(key);
     try {
-      const value = this.storage.getItem(`${this.key}:${key}`);
+      const value = this.storage.getItem(this.storageKey(key));
       if (value != null) return JSON.parse(value);
     } catch { /* Fall back to the earlier browser format. */ }
     return this.legacy.get(key);
@@ -46,7 +47,7 @@ export class DraftStore {
     const now = performance.timeOrigin + performance.now();
     this.lastWrittenAt = Math.max(now, this.lastWrittenAt + .001);
     const row = text || files.length ? { text, files, updatedAt: this.lastWrittenAt } : null;
-    const storageKey = `${this.key}:${key}`;
+    const storageKey = this.storageKey(key);
     let added = false;
     try {
       if (row) {
