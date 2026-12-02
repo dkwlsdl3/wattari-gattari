@@ -343,6 +343,35 @@ test("Claude full conversation pages preserve chronological messages and text be
   await assert.rejects(readClaudeHistory(session, { ...setup, cursor: "0:0:100" }), { status: 409 });
 });
 
+test("Claude history includes a human prompt consumed during a turn and its public reply", async t => {
+  const { readClaudeHistory } = await import("../src/session-preview.mjs");
+  const pending = {
+    type: "attachment", sessionId: session.sessionId, uuid: "queued-prompt",
+    timestamp: "2026-12-02T00:37:02.524Z", isSidechain: false,
+    attachment: {
+      type: "queued_command", prompt: "Use the current file.", commandMode: "prompt",
+      origin: { kind: "human" }, humanTurn: true, source_uuid: "source-prompt",
+    },
+  };
+  const setup = await transcript(t, [
+    pending,
+    { ...pending, uuid: "peer", attachment: { ...pending.attachment, origin: { kind: "peer" } } },
+    { sessionId: session.sessionId, type: "assistant", uuid: "reasoning", message: {
+      content: [{ type: "thinking", thinking: "internal" }],
+    } },
+    { sessionId: session.sessionId, type: "assistant", uuid: "reply", message: {
+      content: [{ type: "text", text: "I will use the current file." }],
+    } },
+  ].map(row => JSON.stringify(row)).join("\n") + "\n");
+  for (const activities of [false, true]) {
+    const { messages } = await readClaudeHistory(session, { ...setup, activities });
+    assert.deepEqual(messages, [
+      { id: "queued-prompt", role: "user", text: "Use the current file.", timestamp: pending.timestamp },
+      { id: "reply", role: "assistant", text: "I will use the current file." },
+    ]);
+  }
+});
+
 test("Claude history does not lose a complete message crossing the page I/O boundary", async t => {
   const { readClaudeHistory } = await import("../src/session-preview.mjs");
   const [user, assistant] = fixture.trim().split("\n").map(line => JSON.parse(line));

@@ -9,11 +9,14 @@ export function historyText(content) {
 
 export function claudeHistoryMessage(row, session, offset) {
   if (row?.sessionId !== session.sessionId || row.isSidechain || row.isMeta) return null;
-  if (row.type !== "assistant" && row.type !== "user") return null;
+  const attachment = row.attachment;
+  const queuedPrompt = row.type === "attachment" && attachment?.type === "queued_command"
+    && attachment.commandMode === "prompt" && attachment.origin?.kind === "human";
+  if (!queuedPrompt && row.type !== "assistant" && row.type !== "user") return null;
   if (row.type === "user" && (row.toolUseResult || (row.origin && row.origin.kind !== "human")
     || row.message?.content?.some?.(block => block.type === "tool_result"))) return null;
-  const text = historyText(row.message?.content);
-  return text ? { id: row.uuid || String(offset), role: row.type === "user" ? "user" : "assistant", text,
+  const text = historyText(queuedPrompt ? attachment.prompt : row.message?.content);
+  return text ? { id: row.uuid || String(offset), role: row.type === "assistant" ? "assistant" : "user", text,
     ...(typeof row.timestamp === "string" && Number.isFinite(Date.parse(row.timestamp)) ? { timestamp: row.timestamp } : {}) } : null;
 }
 

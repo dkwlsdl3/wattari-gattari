@@ -195,7 +195,15 @@ function renderSessionStatus() {
   const selected = session(), status = $("#session-status");
   const progress = controls.progress();
   const state = progress ? "working" : selected?.status ?? "unavailable";
-  const label = selected ? progress || nativeStates[state] || "상태 미확인" : "";
+  let label = selected ? progress || nativeStates[state] || "상태 미확인" : "";
+  if (selected && !progress && state === "working") {
+    const activity = histories.get(`${selected.id}:${selected.cwd}`)?.messages.findLast(row => row.role === "activity");
+    if (activity?.state === "running") {
+      label += ` · ${activity.tool || "도구 실행"}`;
+      const seconds = Math.floor((Date.now() - new Date(activity.timestamp).getTime()) / 1000);
+      if (seconds >= 0) label += seconds < 60 ? ` · ${seconds}초` : ` · ${Math.floor(seconds / 60)}분 ${seconds % 60}초`;
+    }
+  }
   if (status.textContent === label && status.dataset.state === state) return;
   updateConversationEnd(() => {
     status.textContent = label;
@@ -285,7 +293,6 @@ function renderDetail() {
   renderAttachment();
   $("#detail").hidden = false; $("#node-title").textContent = session()?.name ?? "세션 대화";
   const selected = session();
-  renderSessionStatus();
   renderNativeInput();
   const pending = pendingForSession();
   $("#connect-session").disabled = !selected; $("#rename-session").disabled = !selected; $("#archive-session").disabled = !selected || selected.canArchive === false || Boolean(pending) || selected.status === "working";
@@ -299,6 +306,7 @@ function renderConversation() {
   const identity = selected ? `${selected.id}:${selected.cwd}` : activeKey();
   const history = histories.get(identity);
   const items = conversationItems({ history: history?.messages ?? [] });
+  renderSessionStatus();
   const key = JSON.stringify([identity, history?.nextCursor, history?.loading, items]); if (key === previewKey) return;
   const scrollTop = messages.scrollTop;
   const changed = identity !== previewIdentity;
@@ -655,7 +663,11 @@ async function start() {
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) void refresh(); });
 setInterval(() => { if (!document.hidden) void refresh(); }, 5000);
-setInterval(() => { if (ready && !document.hidden && !historyStream.live()) void loadHistory(); }, 1000);
+setInterval(() => {
+  if (!ready || document.hidden) return;
+  renderSessionStatus();
+  if (!historyStream.live()) void loadHistory();
+}, 1000);
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) { historyStream.sync(null); controls.disconnect(); }
   else if (session()) openControls();
