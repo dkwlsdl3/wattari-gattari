@@ -7,7 +7,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { remoteCommand } from './global-hosts.mjs';
 import { shellCommand } from './shell-command.mjs';
-import { installRelease } from './release-install.mjs';
+import { installRelease, prepareInstallRoot } from './release-install.mjs';
 import { withFileLock } from './file-lock.mjs';
 
 const exec = promisify(execFile);
@@ -73,12 +73,13 @@ export function deployHost(host, release, { env = process.env } = {}) {
 }
 
 export async function installLocalRelease(release) {
-  const stage = await fs.mkdtemp(path.join(os.tmpdir(), 'waga-release-'));
+  const root = prepareInstallRoot();
+  const stage = await fs.mkdtemp(path.join(root, '.incoming-'));
   try {
     const archive = path.join(stage, 'release.tar.gz'), source = path.join(stage, 'package');
     await fs.writeFile(archive, release.archive); await fs.mkdir(source);
     await exec('tar', ['-xzf', archive, '-C', source]);
-    return installRelease({ archive, source, sha256: release.sha256, revision: release.revision });
+    return installRelease({ archive, source, root, sha256: release.sha256, revision: release.revision });
   } finally { await fs.rm(stage, { recursive: true, force: true }); }
 }
 
@@ -91,7 +92,7 @@ export async function updateHosts(hosts, { local = false, source, prepare = () =
   }
   // One deployment at a time; an unreachable PC does not cancel the others.
   for (const host of hosts) {
-    const previous = { command: host.command, node: host.node, ssh: host.ssh };
+    const previous = { command: host.command, node: host.node, ssh: host.registeredSsh ?? host.ssh };
     changed(host, { state: 'updating', revision: release.revision });
     try {
       const receipt = await deploy(host, release);

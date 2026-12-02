@@ -35,13 +35,18 @@ function checked(command, args, options) {
   return result.stdout;
 }
 
+export function prepareInstallRoot(root = path.join(os.homedir(), '.local/share/wattari-gattari')) {
+  fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+  const directory = fs.lstatSync(root);
+  if (!directory.isDirectory() || directory.uid !== process.getuid() || (directory.mode & 0o022)) throw Error('Unsafe installation directory');
+  return root;
+}
+
 // Runs only in the verified archive's temporary directory, on the owning PC.
 export function installRelease({ archive, sha256, revision, root = path.join(os.homedir(), '.local/share/wattari-gattari'), source = sourceDirectory, binDirectory = path.join(os.homedir(), '.local/bin') }) {
   if (!/^[a-f0-9]{40}$/.test(revision) || !/^[a-f0-9]{64}$/.test(sha256) || !path.isAbsolute(root) || !path.isAbsolute(binDirectory)) throw Error('Invalid release identity');
   if (fs.statSync(archive).size > 64 * 1024 * 1024 || crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex') !== sha256) throw Error('Release checksum mismatch');
-  fs.mkdirSync(root, { recursive: true, mode: 0o700 });
-  const directory = fs.lstatSync(root);
-  if (!directory.isDirectory() || directory.isSymbolicLink() || directory.uid !== process.getuid() || (directory.mode & 0o022)) throw Error('Unsafe installation directory');
+  prepareInstallRoot(root);
   return withFileLock(path.join(root, 'update'), () => {
     const releases = path.join(root, 'releases'), current = path.join(root, 'current'), launcher = path.join(root, 'waga');
     fs.mkdirSync(releases, { recursive: true, mode: 0o700 });

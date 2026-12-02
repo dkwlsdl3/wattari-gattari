@@ -48,7 +48,11 @@ export async function discoverHosts(config, { run = execute } = {}) {
       else if (found.transport === 'tailscale') {
         const previous = found.ssh.split('@');
         if (found.name === previous.at(-1).split('.')[0]) found.name = name;
-        found.ssh = previous.length > 1 ? `${previous[0]}@${dns}` : dns;
+        const destination = previous.length > 1 ? `${previous[0]}@${dns}` : dns;
+        if (destination !== found.ssh) {
+          found.registeredSsh ??= found.ssh;
+          found.ssh = destination;
+        }
       }
     }
     else if (hosts.length < 16) hosts.push({ id: peer.ID, name, ssh: destination, command: 'waga', ...(transport ? { transport } : {}), tailscaleId: peer.ID, online: peer.Online === true, discovered: true });
