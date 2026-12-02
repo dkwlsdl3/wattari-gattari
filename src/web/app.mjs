@@ -19,6 +19,7 @@ const histories = new Map(), drafts = new DraftStore(browserStorage);
 const operations = new Map();
 const seenAttention = new Map();
 let attentionTarget;
+let reviewRequest;
 let orderVersion = 0, dragging = false;
 let sortables = [];
 let filter = "all", moving = false, actionTarget = "", sidebarKey = "", sessionView = "project";
@@ -348,6 +349,8 @@ function renderDetail() {
   renderAttachment();
   $("#detail").hidden = false; $("#node-title").textContent = session()?.name ?? "세션 대화";
   const selected = session();
+  $("#open-review").disabled = !selected;
+  if (reviewRequest && reviewRequest.sessionId !== selected?.id) closeReview();
   renderNativeInput();
   const pending = pendingForSession();
   $("#connect-session").disabled = !selected; $("#rename-session").disabled = !selected; $("#archive-session").disabled = !selected || selected.canArchive === false || Boolean(pending) || selected.status === "working";
@@ -355,6 +358,66 @@ function renderDetail() {
   const status = $("#operation-status");
   status.hidden = !pending;
   status.textContent = pending ? "세션 생성 중…" : "";
+}
+function closeReview() {
+  reviewRequest = null;
+  $("#review-panel").hidden = true;
+  $("#open-review").setAttribute("aria-expanded", "false");
+}
+function quoteArtifact(artifact, content) {
+  const draft = $("#message"), selection = document.getSelection();
+  const excerpt = content && selection && content.contains(selection.anchorNode) && content.contains(selection.focusNode) ? selection.toString() : "";
+  const reference = artifact.kind === "image" ? artifact.path
+    : `[원문 ${artifact.messageId}] ${artifact.title}\n${excerpt || content.textContent}`;
+  const text = [draft.value, reference].filter(Boolean).join("\n\n");
+  if (text.length > draft.maxLength) { notice("초안에 넣을 범위를 줄여 주세요."); return; }
+  draft.value = text;
+  draft.dispatchEvent(new Event("input"));
+  draft.focus({ preventScroll: true });
+}
+async function openReview() {
+  const selected = session();
+  if (!selected) return;
+  if (reviewRequest?.sessionId === selected.id) { closeReview(); return; }
+  const request = { sessionId: selected.id };
+  reviewRequest = request;
+  const panel = $("#review-panel"), items = $("#review-items");
+  panel.hidden = false;
+  $("#open-review").setAttribute("aria-expanded", "true");
+  items.replaceChildren(el("p", "산출물 확인 중…", "muted"));
+  try {
+    const { artifacts, warning } = await api(`sessions/${encodeURIComponent(selected.id)}/review`);
+    if (reviewRequest !== request) return;
+    items.replaceChildren();
+    for (const artifact of artifacts) {
+      const card = el("article", undefined, "review-card");
+      const label = artifact.kind === "image" ? "첨부 이미지" : artifact.kind === "change"
+        ? artifact.requested ? "변경 요청 기록" : "변경 diff"
+        : artifact.state === "error" ? "실패 출력" : "명령 출력";
+      card.append(el("small", label, "muted"), el("h3", artifact.title));
+      let content;
+      if (artifact.kind === "image") {
+        const image = el("img");
+        image.src = artifact.preview; image.alt = artifact.title; image.loading = "lazy";
+        card.append(image);
+      } else {
+        const text = artifact.text ?? artifact.diff ?? [artifact.before, artifact.after].filter(value => value !== undefined).join("\n\n");
+        content = el("pre", text);
+        card.append(content);
+      }
+      const quote = el("button", "후속 지시에 넣기");
+      quote.type = "button";
+      // Moving pointer focus to the button would collapse the selected source text.
+      quote.onpointerdown = event => { if (content) event.preventDefault(); };
+      quote.onclick = () => quoteArtifact(artifact, content);
+      card.append(quote);
+      items.append(card);
+    }
+    if (!artifacts.length) items.append(el("p", "최근 대화에 연결된 산출물이 없습니다.", "muted"));
+    if (warning) items.append(el("p", warning, "muted"));
+  } catch (error) {
+    if (reviewRequest === request) items.replaceChildren(el("p", error.message, "muted"));
+  }
 }
 function renderConversation() {
   const selected = session(), messages = $("#messages"), transcript = $("#transcript");
@@ -709,6 +772,8 @@ $("#create-form").addEventListener("submit", async event => {
   finally { if (!createOperationId) setCreateBusy(false); }
 });
 $("#refresh").addEventListener("click", () => { void refresh(); });
+$("#open-review").onclick = () => { void openReview(); };
+$("#close-review").onclick = () => { closeReview(); $("#open-review").focus(); };
 async function start() {
   try {
     const token = location.hash.slice(1);

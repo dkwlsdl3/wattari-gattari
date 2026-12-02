@@ -32,7 +32,7 @@
       <small id="session-order-help" class="order-help">드래그로 순서 변경 · Shift+↑↓</small>
     </aside>
     <div class="session-content">
-      <div class="session-heading"><div><h1 id="node-title">세션 선택</h1></div><div class="session-actions"><button id="connect-session" disabled>터미널 연결</button><button id="rename-session" disabled>이름 변경</button><button id="archive-session" disabled>보관</button></div></div>
+      <div class="session-heading"><div><h1 id="node-title">세션 선택</h1></div><div class="session-actions"><button id="open-review" aria-expanded="false" aria-controls="review-panel" disabled>검토</button><button id="connect-session" disabled>터미널 연결</button><button id="rename-session" disabled>이름 변경</button><button id="archive-session" disabled>보관</button></div></div>
       <section id="detail" aria-label="세션 대화" hidden>
         <div id="messages" class="messages" aria-label="대화">
           <div id="transcript" role="log" aria-label="대화 내역"></div>
@@ -59,6 +59,10 @@
         </form>
       </section>
     </div>
+    <aside id="review-panel" aria-labelledby="review-heading" hidden>
+      <div class="review-heading"><h2 id="review-heading">산출물 검토</h2><button id="close-review" type="button">닫기</button></div>
+      <div id="review-items"></div>
+    </aside>
   </main>
   <dialog id="image-editor" aria-labelledby="image-editor-heading">
     <div class="image-editor-heading">

@@ -3,7 +3,7 @@ import os from "node:os";
 import { DockOrderStore } from "./dock-order.mjs";
 import { applyOverviewOrder, reconcileOverviewOrder, moveOverviewSession, formatClaudeUsage, formatCodexUsage } from "./overview.mjs";
 import crypto from "node:crypto";
-import { NativeExecutionCollector } from "./native-execution.mjs";
+import { NativeExecutionCollector, nativeExecution, nativeSpanIdentity } from "./native-execution.mjs";
 import http from "node:http";
 import { constants as fsFlags } from "node:fs";
 import fs from "node:fs/promises";
@@ -24,6 +24,7 @@ import { historyStreams } from "./history-stream.mjs";
 import { claudeConversationRecord, codexConversationItem } from "./session-history.mjs";
 import { WagaSettingsStore } from "./waga-settings.mjs";
 import { WebAppearanceStore } from "./web-appearance-store.mjs";
+import { spanChanges } from "./web/executions.mjs";
 
 const ASSETS = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
@@ -74,22 +75,62 @@ async function body(request, limit = 64 * 1024) {
 const ATTACHMENT_LIMIT = 20 * 1024 * 1024;
 const ATTACHMENT_IMAGE_TYPES = new Map([[".png", "image/png"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".webp", "image/webp"]]);
 const attachmentImageType = filename => ATTACHMENT_IMAGE_TYPES.get(path.extname(filename).toLowerCase());
+const uploadId = /^upload-[a-zA-Z0-9]{6}$/;
+const imagePreview = id => `/api/attachment-images/${id}`;
 
-async function readAttachmentImage(directory, id) {
+async function attachmentImageFile(directory, id) {
   const upload = path.join(directory, id);
-  const notFound = () => fail(404, "첨부 이미지를 찾을 수 없습니다.");
   try {
-    if (!(await fs.lstat(upload)).isDirectory()) throw notFound();
+    if (!(await fs.lstat(upload)).isDirectory()) return null;
     const entries = await fs.readdir(upload, { withFileTypes: true });
     const file = entries[0];
-    if (entries.length !== 1 || !file.isFile()) throw notFound();
-    const type = attachmentImageType(file.name);
-    if (!type) throw notFound();
-    const handle = await fs.open(path.join(upload, file.name), fsFlags.O_RDONLY | fsFlags.O_NOFOLLOW | fsFlags.O_NONBLOCK);
+    if (entries.length !== 1 || !file.isFile()) return null;
+    return attachmentImageType(file.name) ? path.join(upload, file.name) : null;
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) return null;
+    throw error;
+  }
+}
+
+async function reviewArtifacts(directory, rows, spans, session) {
+  const byId = new Map(spans.map(span => [span.id, span]));
+  const artifacts = [];
+  for (const row of rows.toReversed()) {
+    if (row.role === "user" || row.role === "assistant") {
+      for (const line of row.text.split("\n")) {
+        // The composer appends each uploaded absolute path on a separate line.
+        if (!path.isAbsolute(line)) continue;
+        const { dir, base } = path.parse(path.relative(directory, line));
+        if (!uploadId.test(dir) || !attachmentImageType(base)) continue;
+        const file = await attachmentImageFile(directory, dir);
+        if (file && path.basename(file) === base) artifacts.push({ kind: "image", messageId: row.id, title: base, path: file, preview: imagePreview(dir) });
+        if (artifacts.length >= 20) return artifacts;
+      }
+    }
+    if (row.role !== "activity") continue;
+    const span = byId.get(nativeSpanIdentity(session, row.id).id);
+    if (span) for (const change of spanChanges(span)) {
+      if (!change.unavailable) artifacts.push({ kind: "change", messageId: row.id, title: change.path, state: span.state, ...change });
+      if (artifacts.length >= 20) return artifacts;
+    }
+    if (row.kind === "command" && row.output && row.state !== "running") {
+      artifacts.push({ kind: "output", messageId: row.id, title: row.command || row.text, state: row.state, text: row.output });
+    }
+    if (artifacts.length >= 20) return artifacts;
+  }
+  return artifacts;
+}
+
+async function readAttachmentImage(directory, id) {
+  const notFound = () => fail(404, "첨부 이미지를 찾을 수 없습니다.");
+  try {
+    const file = await attachmentImageFile(directory, id);
+    if (!file) throw notFound();
+    const handle = await fs.open(file, fsFlags.O_RDONLY | fsFlags.O_NOFOLLOW | fsFlags.O_NONBLOCK);
     try {
       const info = await handle.stat();
       if (!info.isFile() || info.size > ATTACHMENT_LIMIT) throw notFound();
-      return { type, data: await handle.readFile() };
+      return { type: attachmentImageType(file), data: await handle.readFile() };
     } finally { await handle.close(); }
   } catch (error) {
     if (["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) throw notFound();
@@ -428,7 +469,7 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
         const id = decodeURIComponent(attachmentMatch[1]);
         if (!(await discover()).sessions.some(row => row.id === id)) throw fail(404, "세션을 찾을 수 없습니다.");
         const filename = await saveAttachment(request, response, path.resolve(attachmentsDirectory), url.searchParams.get("name"));
-        const preview = attachmentImageType(filename) ? `/api/attachment-images/${path.basename(path.dirname(filename))}` : undefined;
+        const preview = attachmentImageType(filename) ? imagePreview(path.basename(path.dirname(filename))) : undefined;
         json(response, 201, { path: filename, preview }); return;
       }
       const imageMatch = /^\/api\/attachment-images\/(upload-[a-zA-Z0-9]{6})$/.exec(url.pathname);
@@ -494,6 +535,19 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
         const page = await bridge.history(session, { cursor, activities: true });
         if (!cursor) trackPage(session, page);
         json(response, 200, page); return;
+      }
+      const reviewMatch = /^\/api\/sessions\/([^/]+)\/review$/.exec(url.pathname);
+      if (request.method === "GET" && reviewMatch) {
+        const session = (await discover()).sessions.find(row => row.id === decodeURIComponent(reviewMatch[1]));
+        if (!session) throw fail(404, "세션을 찾을 수 없습니다.");
+        const page = await bridge.history(session, { activities: true });
+        let spans = executionStore.native(session)?.spans ?? [], warning;
+        if (typeof bridge.execution === "function") {
+          try { spans = nativeExecution(session, (await bridge.execution(session)).records, spans); }
+          catch { warning = "변경 기록을 갱신하지 못했습니다. 수집된 내용만 표시합니다."; }
+        }
+        json(response, 200, { artifacts: await reviewArtifacts(path.resolve(attachmentsDirectory), page.messages, spans, session), warning });
+        return;
       }
       if (request.method === "GET" && url.pathname === "/api/requests") {
         const listing = await recent();

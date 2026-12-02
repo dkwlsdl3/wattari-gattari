@@ -10,6 +10,7 @@ import { SessionBridge } from "../src/session-bridge.mjs";
 import { RequestStore } from "../src/request-store.mjs";
 import { runCli } from "../src/cli.mjs";
 import { WebAppearanceStore } from "../src/web-appearance-store.mjs";
+import { codexConversationItem } from "../src/session-history.mjs";
 
 const id = "codex:11111111-1111-4111-8111-111111111111";
 const session = { id, provider: "codex", nativeId: id.slice(6), sessionId: id.slice(6),
@@ -58,7 +59,8 @@ test("attachments save exact bytes to unique private paths and only uploaded ras
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "waga-web-attachment-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const attachmentsDirectory = path.join(root, "attachments");
-  const f = await fixture(t, {}, { attachmentsDirectory });
+  let messages = [];
+  const f = await fixture(t, { history: async () => ({ messages, nextCursor: null }) }, { attachmentsDirectory });
   const bytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 255]);
   const upload = (name, { target = id, cookie = f.cookie, origin = f.web.origin, body = bytes,
     type = "application/octet-stream" } = {}) => fetch(
@@ -113,6 +115,11 @@ test("attachments save exact bytes to unique private paths and only uploaded ras
   const linkedFile = path.join(linked, "linked.png");
   await fs.symlink(saved[0].path, linkedFile);
   assert.equal((await f.get(previewURL(linkedFile))).status, 404);
+  messages = [{ id: "uploaded-screenshot", role: "user", text: `캡처\n${saved[0].path}\n${linkedFile}\n${path.join(root, "outside.png")}` }];
+  const review = `/api/sessions/${encodeURIComponent(id)}/review`;
+  assert.equal((await f.request(review)).status, 401);
+  const evidence = await (await f.get(review)).json();
+  assert.deepEqual(evidence.artifacts, [{ kind: "image", messageId: "uploaded-screenshot", title: path.basename(saved[0].path), path: saved[0].path, preview: previewURL(saved[0].path) }]);
 });
 
 test("web requires local authentication and same-origin JSON for mutations", async t => {
@@ -615,12 +622,19 @@ test('ordinary active sessions collect automatically before opening their execut
  const directory=await fs.mkdtemp(path.join(os.tmpdir(),'waga-proof-web-native-'));t.after(()=>fs.rm(directory,{recursive:true,force:true}));
  const executionStore=new ExecutionStore(directory),records=JSON.parse(await fs.readFile(new URL('./fixtures/native-executions/codex.json',import.meta.url))).records;
  const second={...session,id:'codex:other',nativeId:'other',name:'waga-proof-other'};
- const f=await fixture(t,{discover:async()=>({sessions:[session,second],warnings:[]}),execution:async()=>({records,nextCursor:null})},{executionStore});
+ const f=await fixture(t,{discover:async()=>({sessions:[session,second],warnings:[]}),execution:async()=>({records,nextCursor:null}),
+   history:async()=>({messages:records.map(row=>codexConversationItem(row,undefined,true)),nextCursor:null})},{executionStore});
  for(let i=0;i<30&&!executionStore.native(second);i++)await tick();
  assert.ok(executionStore.native(session));assert.ok(executionStore.native(second));
  const viewed = await (await f.get("/api/sessions")).json();
  const result = records.find(row => row.item.type === "agentMessage").item;
  assert.deepEqual(viewed.sessions.find(row => row.id === session.id).attention, { kind: "result", messageId: result.id });
+ const { artifacts } = await (await f.get(`/api/sessions/${encodeURIComponent(session.id)}/review`)).json();
+ const change = records.find(row => row.item.type === "fileChange").item;
+ assert.deepEqual(artifacts.find(artifact => artifact.kind === "change"), {
+   kind:"change", messageId:change.id, state:"returned", title:change.changes[0].path,
+   path:change.changes[0].path, diff:change.changes[0].diff,
+ });
  const scope=`?session=${encodeURIComponent(session.id)}`;
  const listing=await (await f.get('/api/executions'+scope)).json();assert.equal(listing.executions.length,1);assert.equal(listing.executions[0].source,'native');
  const native=await(await f.get('/api/executions/'+listing.executions[0].id+scope)).json();assert.ok(native.spans.some(s=>s.command==='printf native-fixture'));
