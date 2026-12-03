@@ -11,6 +11,7 @@ import { api } from "./api.mjs";
 import { providerBrands, providerIcon } from "./provider-icon.mjs";
 const $ = selector => document.querySelector(selector);
 const messageViewport = $("#messages"), latestMessages = $("#latest-messages");
+const sessionMenu = $("#session-menu");
 const transcript = $("#transcript");
 const pinnedInput = $("#pinned-input"), pinnedInputText = pinnedInput.querySelector("p");
 let latestUserBubble;
@@ -265,7 +266,11 @@ const sessionRoute = row => row.hostId
   : `sessions/${encodeURIComponent(row.id)}`;
 const activeKey = () => `direct:${directSessionId}`;
 const recipientKey = () => `${activeKey()}:${directSessionId || "unassigned"}`;
-function resizeComposer() { const input = $("#message"); input.style.height = "auto"; input.style.height = `${Math.min(120, Math.max(50, input.scrollHeight))}px`; }
+function resizeComposer() {
+  const input = $("#message");
+  input.style.height = "auto";
+  input.style.height = `${input.scrollHeight}px`;
+}
 const pendingForSession = () => operations.get(activeKey());
 function el(tag, text, className) {
   const item = document.createElement(tag); if (text !== undefined) item.textContent = text; if (className) item.className = className; return item;
@@ -363,7 +368,6 @@ function renderAttachment() {
   const key = recipientKey(), input = $("#message"), status = $("#attachment-status");
   const text = attachmentMessage(input.value, composerFiles);
   $("#attach").disabled = !localSession() || sending || Boolean(uploading);
-  $("#send").disabled = !localSession() || sending || uploading === key || !text;
   for (const button of $("#draft-attachments").querySelectorAll("button")) {
     button.disabled = sending || (Boolean(uploading) && button.classList.contains("attachment-thumbnail"));
   }
@@ -437,15 +441,17 @@ function renderMessagePreviews(message, links) {
 function renderDetail() {
   controls.sync(directSessionId);
   syncHistoryStream();
-  if (composerRecipient !== recipientKey()) {
+  const recipientChanged = composerRecipient !== recipientKey();
+  if (recipientChanged) {
+    sessionMenu.hidePopover();
     composerRecipient = recipientKey(); $("#message").value = drafts.get(composerRecipient) ?? "";
     renderAttachmentList();
   }
   $("#message").disabled = !localSession();
   $("#query-form").hidden = Boolean(session()?.hostId);
-  resizeComposer();
   renderAttachment();
   $("#detail").hidden = false; $("#node-title").textContent = session()?.name ?? "세션 대화";
+  if (recipientChanged) resizeComposer();
   const selected = session();
   $("#open-review").disabled = !localSession();
   if (reviewRequest && reviewRequest.sessionId !== selected?.id) closeReview();
@@ -463,6 +469,7 @@ function closeReview() {
   reviewRequest = null;
   $("#review-panel").hidden = true;
   $("#open-review").setAttribute("aria-expanded", "false");
+  if (!embedded) resizeComposer();
 }
 function quoteArtifact(artifact, content) {
   const draft = $("#message");
@@ -492,6 +499,8 @@ async function openReview() {
   const panel = $("#review-panel"), items = $("#review-items");
   panel.hidden = false;
   $("#open-review").setAttribute("aria-expanded", "true");
+  $("#close-review").focus({ preventScroll: true });
+  if (!embedded) resizeComposer();
   items.replaceChildren(el("p", "산출물 확인 중…", "muted"));
   try {
     const { artifacts, warning, attachmentsRecordedOnly } = await api(`sessions/${encodeURIComponent(selected.id)}/review`);
@@ -902,6 +911,41 @@ const conversationResize = new ResizeObserver(entries => {
 });
 conversationResize.observe(messageViewport);
 conversationResize.observe(transcript);
+function openSessionMenu(x, y) {
+  if (!session() || $("dialog[open]")) return;
+  sessionMenu.showPopover();
+  sessionMenu.style.left = `${Math.max(8, Math.min(x, innerWidth - sessionMenu.offsetWidth - 8))}px`;
+  sessionMenu.style.top = `${Math.max(8, Math.min(y, innerHeight - sessionMenu.offsetHeight - 8))}px`;
+  sessionMenu.querySelector("button:enabled")?.focus({ preventScroll: true });
+}
+$("main").addEventListener("contextmenu", event => {
+  if (!session() || !event.target.closest(".session-content, #review-panel")) return;
+  event.preventDefault();
+  openSessionMenu(event.clientX, event.clientY);
+});
+$("main").addEventListener("keydown", event => {
+  if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+  if (!session() || event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.ctrlKey || event.metaKey
+    || !event.target.closest(".session-content, #review-panel")) return;
+  event.preventDefault();
+  const bounds = event.target.getBoundingClientRect();
+  openSessionMenu(bounds.left, bounds.bottom);
+});
+sessionMenu.addEventListener("click", event => {
+  if (event.target.closest("button:enabled")) sessionMenu.hidePopover();
+}, { capture: true });
+sessionMenu.addEventListener("keydown", event => {
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+  const items = [...sessionMenu.querySelectorAll("button:enabled")];
+  if (!items.length) return;
+  event.preventDefault();
+  const step = event.key === "ArrowUp" ? -1 : 1;
+  items[(items.indexOf(event.target) + step + items.length) % items.length].focus();
+});
+window.addEventListener("resize", () => {
+  sessionMenu.hidePopover();
+  resizeComposer();
+});
 latestMessages.onclick = () => {
   if (anchoredHistory) {
     anchoredHistory = undefined;
@@ -1100,7 +1144,8 @@ $("#message").addEventListener("input", () => { resizeComposer(); drafts.set(rec
 $("#message").addEventListener("keydown", event => {
   if (event.key === "Escape" && paneActive && !sending && $("#session-status").dataset.state === "working"
     && !event.defaultPrevented && !event.isComposing
-    && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !$("dialog[open]")) {
+    && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+    && !$("dialog[open]") && !sessionMenu.matches(":popover-open")) {
     const id = localSession()?.id;
     if (!id) return;
     event.preventDefault();
@@ -1109,7 +1154,10 @@ $("#message").addEventListener("keydown", event => {
     });
     return;
   }
-  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (!$("#send").disabled) $("#query-form").requestSubmit(); }
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    if (!event.repeat) $("#query-form").requestSubmit();
+  }
 });
 $("#question-choices").addEventListener("keydown", event => {
   if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -1127,11 +1175,12 @@ $("#question-choices").addEventListener("keydown", event => {
 });
 $("#query-form").addEventListener("submit", async event => {
   event.preventDefault();
-  if ($("#send").disabled) return;
   const input = $("#message"), text = input.value, recipient = recipientKey();
   const files = composerFiles, message = attachmentMessage(text, files);
+  const selected = localSession();
+  if (!selected || sending || uploading === recipient || !message) return;
   const attachments = files.filter(file => file.preview).map(file => file.path);
-  const id = localSession().id;
+  const { id } = selected;
   sending = true; renderDetail();
   try {
     await controls.sendText(message, attachments.length || message.length > inlineMessageLimit ? async () => {
@@ -1148,6 +1197,7 @@ $("#query-form").addEventListener("submit", async event => {
     if (recipient === recipientKey()) {
       if (input.value === text) input.value = drafts.get(recipient) ?? "";
       renderAttachmentList();
+      resizeComposer();
     }
   } catch (error) { notice(error.message); }
   finally {
@@ -1190,7 +1240,7 @@ $("#create-form").addEventListener("submit", async event => {
 });
 $("#refresh").addEventListener("click", () => { void refresh(); });
 $("#open-review").onclick = () => { void openReview(); };
-$("#close-review").onclick = () => { closeReview(); $("#open-review").focus(); };
+$("#close-review").onclick = () => { closeReview(); $("#message").focus({ preventScroll: true }); };
 async function start() {
   try {
     const token = location.hash.slice(1);
@@ -1232,6 +1282,10 @@ if (embedded) {
   window.addEventListener("message", event => {
     if (event.origin !== location.origin || event.source !== window.parent) return;
     if (event.data?.type === "waga:appearance-saved") { void loadSettings(); return; }
+    if (event.data?.type === "waga:open-session-menu" && paneSession && paneActive) {
+      openSessionMenu(event.data.detail.x, event.data.detail.y);
+      return;
+    }
     if (event.data?.type === "waga:focus-window-input" && paneSession && paneActive && !$("dialog[open]")) {
       waitingFocusRequested = event.data.detail === "approval";
       if (waitingFocusRequested) focusWaitingInput();
@@ -1246,7 +1300,7 @@ if (embedded) {
     if (event.data?.type !== "waga:window-active") return;
     paneActive = event.data.active === true;
     if (paneActive) openControls();
-    else { waitingFocusRequested = false; syncHistoryStream(); if (!sending) controls.disconnect(); }
+    else { sessionMenu.hidePopover(); waitingFocusRequested = false; syncHistoryStream(); if (!sending) controls.disconnect(); }
   });
   if (creationPane) $("#create-dialog").addEventListener("close", () => {
     if (!paneCreated && !createOperationId) notifyDesktop("waga:close-creator");

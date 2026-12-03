@@ -38,7 +38,7 @@
       <small id="session-order-help" class="order-help">드래그로 순서 변경 · Shift+↑↓</small>
     </aside>
     <div class="session-content">
-      <div class="session-heading"><div><h1 id="node-title">세션 선택</h1></div><div class="session-actions"><button id="open-review" aria-expanded="false" aria-controls="review-panel" disabled>검토</button><button id="connect-session" disabled>터미널 연결</button><button id="rename-session" disabled>이름 변경</button><button id="archive-session" disabled>보관</button></div></div>
+      <div class="session-heading"><h1 id="node-title">세션 선택</h1></div>
       <section id="detail" aria-label="세션 대화" hidden>
         <div class="conversation-viewport">
           <div id="messages" class="messages" aria-label="대화" tabindex="0">
@@ -60,12 +60,10 @@
         <section id="session-question" aria-label="승인 요청" hidden><pre id="question-text"></pre><ol id="question-choices"></ol></section>
         <form id="query-form">
           <label for="message">메시지</label>
-          <div class="inline composer">
+          <div class="composer">
             <ul id="draft-attachments" aria-label="첨부 파일" hidden></ul>
-            <textarea id="message" rows="2" placeholder="메시지 입력 · Enter로 보내기, Shift+Enter로 줄바꿈" disabled></textarea>
-            <button id="attach" type="button" disabled>파일 첨부</button>
+            <textarea id="message" rows="2" enterkeyhint="send" placeholder="메시지 입력 · Enter로 보내기, Shift+Enter로 줄바꿈" disabled></textarea>
             <input id="attachment-file" type="file" multiple hidden>
-            <button id="send" disabled>보내기</button>
           </div>
           <small id="attachment-status" class="muted" role="status" hidden></small>
           <small id="input-status" class="muted" role="status"></small>
@@ -77,6 +75,13 @@
       <div id="review-items"></div>
     </aside>
   </main>
+  <div id="session-menu" popover role="group" aria-label="세션 메뉴">
+    <button id="open-review" type="button" aria-expanded="false" aria-controls="review-panel" disabled>검토</button>
+    <button id="connect-session" type="button" aria-haspopup="dialog" disabled>터미널 연결</button>
+    <button id="rename-session" type="button" aria-haspopup="dialog" disabled>이름 변경</button>
+    <button id="archive-session" type="button" aria-haspopup="dialog" disabled>보관</button>
+    <button id="attach" type="button" disabled>파일 첨부</button>
+  </div>
   <!-- waga-search-dialog -->
   <dialog id="file-preview" aria-labelledby="file-preview-heading">
     <h2 id="file-preview-heading">파일 미리보기</h2>

@@ -99,6 +99,13 @@ function showWindow(id, title, bounds) {
   const frame = document.createElement("iframe");
   frame.title = title;
   frame.addEventListener("load", () => updateActivity(id));
+  if (id !== creator) titlebar.addEventListener("contextmenu", event => {
+    event.preventDefault();
+    wm.focus(id);
+    const bounds = frame.getBoundingClientRect();
+    frame.contentWindow?.postMessage({ type: "waga:open-session-menu",
+      detail: { x: event.clientX - bounds.left, y: event.clientY - bounds.top } }, location.origin);
+  });
   const pane = new URL("/pane", location.origin);
   if (id !== creator) pane.searchParams.set("session", id);
   frame.src = pane;
