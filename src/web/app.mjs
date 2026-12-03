@@ -1062,7 +1062,7 @@ async function start() {
     void loadSettings();
     ready = true;
     await refresh();
-    if (paneSession) notifyDesktop("waga:search-ready");
+    if (paneSession) notifyDesktop("waga:pane-ready");
     if (creationPane) $("#new-session").click();
     if (session()) openControls();
   }
@@ -1093,6 +1093,10 @@ if (embedded) {
   window.addEventListener("message", event => {
     if (event.origin !== location.origin || event.source !== window.parent) return;
     if (event.data?.type === "waga:appearance-saved") { void loadSettings(); return; }
+    if (event.data?.type === "waga:focus-composer" && paneSession && paneActive) {
+      if (!document.querySelector("dialog[open]")) $("#message").focus({ preventScroll: true });
+      return;
+    }
     if (event.data?.type === "waga:show-search-result" && paneSession && typeof event.data.messageId === "string") {
       void openSearchResult({ sessionId: paneSession, id: event.data.messageId }, AbortSignal.timeout(30_000))
         .then(revealSearchHit, error => notice(error.message));

@@ -125,9 +125,16 @@ function restoreWindows() {
 }
 
 function showSearchResult(entry) {
-  if (!entry.searchReady || !entry.pendingSearch) return;
+  if (!entry.paneReady || !entry.pendingSearch) return;
   entry.frame.contentWindow.postMessage({ type: "waga:show-search-result", ...entry.pendingSearch }, location.origin);
   entry.pendingSearch = undefined;
+}
+
+function focusWindowComposer(id) {
+  const entry = frames.get(id);
+  if (!entry || id === creator || wm.getState().focusedId !== id || document.querySelector("dialog[open]")) return;
+  if (!entry.paneReady) { entry.focusWhenReady = true; return; }
+  entry.frame.contentWindow.postMessage({ type: "waga:focus-composer" }, location.origin);
 }
 
 const conversationSearch = initConversationSearch({
@@ -182,7 +189,10 @@ function renderPicker() {
     .map((row, index) => {
       const choice = button(row.name, () => {
         picker.close();
-        if (pickerMode === "windows") wm.focus(row.id);
+        if (pickerMode === "windows") {
+          wm.focus(row.id);
+          focusWindowComposer(row.id);
+        }
         else openSession(row.id);
       });
       choice.id = `window-choice-${index}`;
@@ -216,21 +226,20 @@ function showPicker(mode) {
   pickerSearch.focus();
 }
 
-function resizeWindow(code) {
-  const active = wm.get(wm.getState().focusedId);
-  if (!active) return;
-  if (active.stage === "maximized") wm.restore(active.id);
-  const { width, height } = wm.get(active.id).bounds;
-  const size = {
-    ArrowLeft: { width: width - 40 }, ArrowRight: { width: width + 40 },
-    ArrowUp: { height: height - 40 }, ArrowDown: { height: height + 40 },
-  }[code];
-  wm.resize(active.id, size);
+function fitWindow(code) {
+  const id = wm.getState().focusedId;
+  if (!id) return;
+  switch (code) {
+    case "ArrowLeft": wm.snap(id, "left"); break;
+    case "ArrowRight": wm.snap(id, "right"); break;
+    case "ArrowUp": wm.maximize(id); break;
+    case "ArrowDown": wm.restore(id); break;
+  }
 }
 
 function shortcut(code, shiftKey) {
   if (!shiftKey && code === "KeyF") conversationSearch.open();
-  else if (shiftKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(code)) resizeWindow(code);
+  else if (shiftKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(code)) fitWindow(code);
   else if (!shiftKey && code === "KeyN") openCreator();
   else if (!shiftKey && code === "KeyW") showPicker("windows");
   else if (!shiftKey && code === "KeyS") showPicker("sessions");
@@ -252,9 +261,13 @@ window.addEventListener("message", event => {
   if (type === "waga:window-shortcut" && id === wm.getState().focusedId && !document.querySelector("dialog[open]")) {
     shortcut(detail?.code, detail?.shiftKey === true);
   }
-  if (type === "waga:search-ready") {
-    entry.searchReady = true;
+  if (type === "waga:pane-ready") {
+    entry.paneReady = true;
     showSearchResult(entry);
+    if (entry.focusWhenReady) {
+      entry.focusWhenReady = false;
+      focusWindowComposer(id);
+    }
   }
   if (id !== creator) return;
   if (type === "waga:close-creator") wm.close(creator);
