@@ -1,5 +1,5 @@
 import Sortable from "/sortable.mjs";
-import { initTerminal } from "./terminal.mjs";
+import { elapsedLabel, initTerminal } from "./terminal.mjs";
 import { DraftStore } from "./drafts.mjs";
 import { conversationItems, mergeMessages } from "./conversation.mjs";
 import { initHistoryStream, mergeLatestHistory } from "./history-stream.mjs";
@@ -291,9 +291,6 @@ function keepLatestInView() {
 function updateConversationEnd(update) {
   update();
   keepLatestInView();
-}
-function elapsedLabel(seconds) {
-  return seconds < 60 ? `${seconds}초` : `${Math.floor(seconds / 60)}분 ${seconds % 60}초`;
 }
 function renderSessionStatus() {
   const selected = session(), status = $("#session-status");

@@ -196,10 +196,20 @@ export function nativeCodexGoalNotice(screen) {
   return "";
 }
 
+export function elapsedLabel(seconds) {
+  return seconds < 60 ? `${seconds}초` : `${Math.floor(seconds / 60)}분 ${seconds % 60}초`;
+}
+
 // Extract only the native status row confirmed by the Codex screen fixture.
 // Terminal content remains transport data, never an assistant message.
 export function nativeProgress(screen) {
-  const line = screen.findLast(line => /^\s*(?:[•◦] )?Working \(/.test(line) && line.includes("esc to interrupt"));
+  const working = /^\s*(?:[•◦] )?Working \(/;
+  const line = screen.findLast(line => working.test(line) && line.includes("esc to interrupt"));
   if (!line) return "";
-  return line.trim().replace(/^[•◦] /, "").replace(" • esc to interrupt", "").split(" · ").filter(part => !part.startsWith("/")).join(" · ").slice(0, 240);
+  const status = line.replace(working, "").replace(" • esc to interrupt", "")
+    .replace(/^(?:(\d+)h )?(?:(\d+)m )?(\d+)s(?=\))/, (_, hours = "0", minutes = "0", seconds) =>
+      elapsedLabel(Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)));
+  return `작업 중 (${status}`.trimEnd().split(" · ").filter(part => !part.startsWith("/"))
+    .map(part => part.replace(/^(\d+) background terminals? running$/, "백그라운드 터미널 $1개 실행 중"))
+    .join(" · ").slice(0, 240);
 }

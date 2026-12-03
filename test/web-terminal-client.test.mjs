@@ -56,11 +56,12 @@ test('native progress uses only the status row, excluding response text and nati
     '└ Tip: Use /title to choose what appears in your terminal’s title.',
     '› Ask Codex to do anything',
   ];
-  assert.equal(nativeProgress(screen), 'Working (45s) · 3 background terminals running');
+  assert.equal(nativeProgress(screen), '작업 중 (45초) · 백그라운드 터미널 3개 실행 중');
   for (const spinner of ['•', '◦']) {
     const status = `  ${spinner} Working (5s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close`;
-    assert.equal(nativeProgress([status]), 'Working (5s) · 1 background terminal running');
+    assert.equal(nativeProgress([status]), '작업 중 (5초) · 백그라운드 터미널 1개 실행 중');
   }
+  assert.equal(nativeProgress(['• Working (4m 06s • esc to interrupt)']), '작업 중 (4분 6초)');
   assert.equal(nativeProgress(['› Explain Working (45s • esc to interrupt)', 'A completed response']), '');
   assert.equal(nativeProgress(['› Ask Codex to do anything']), '');
 });
