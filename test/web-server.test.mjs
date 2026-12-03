@@ -326,6 +326,11 @@ test("web appearance follows the Waga configuration across origins and imports b
   const nebula = { wallpaper: "nebula", motion: false };
   assert.deepEqual(await (await second.post(background, nebula)).json(), nebula);
   assert.deepEqual(await (await first.get(background)).json(), nebula);
+  const preview = new WebAppearanceStore(file, { desktopPath: path.join(root, "preview", "desktop.json") });
+  preview.saveDesktop(chosen);
+  assert.deepEqual(preview.loadDesktop(), chosen);
+  assert.deepEqual(preview.load(), modified);
+  assert.deepEqual(await (await first.get(background)).json(), nebula);
   assert.equal((await second.post(background, { ...chosen, wallpaper: "https://elsewhere.example" })).status, 400);
   assert.deepEqual(await (await second.get(route)).json(), { appearance: modified });
 });

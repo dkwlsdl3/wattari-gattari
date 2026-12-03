@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCli } from "./cli.mjs";
+import { WebAppearanceStore } from "./web-appearance-store.mjs";
 import { serveWeb } from "./web-server.mjs";
 
 export function serviceToken(file = path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local/state"), "wattari-gattari/web-token")) {
@@ -18,7 +19,8 @@ export function serviceToken(file = path.join(process.env.XDG_STATE_HOME || path
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) {
   const token = serviceToken();
+  const appearanceStore = new WebAppearanceStore(undefined, { desktopPath: process.env.WAGA_WEB_DESKTOP_APPEARANCE_FILE });
   process.exitCode = await runCli(["serve", ...process.argv.slice(2)], {
-    web: options => serveWeb({ ...options, token, showToken: false }),
+    web: options => serveWeb({ ...options, token, showToken: false, appearanceStore }),
   });
 }

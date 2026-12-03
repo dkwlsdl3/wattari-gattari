@@ -31,9 +31,10 @@ function appearance(value) {
 }
 
 export class WebAppearanceStore {
-  constructor(filePath = path.join(path.dirname(defaultWagaSettingsPath()), "web-appearance.json")) {
+  constructor(filePath = path.join(path.dirname(defaultWagaSettingsPath()), "web-appearance.json"),
+    { desktopPath = path.join(path.dirname(filePath), "web-desktop-appearance.json") } = {}) {
     this.filePath = filePath;
-    this.desktopPath = path.join(path.dirname(filePath), "web-desktop-appearance.json");
+    this.desktopPath = desktopPath;
   }
 
   load() {
