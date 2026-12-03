@@ -8,6 +8,7 @@ export function initTerminal({ api, selected, route = session => `sessions/${enc
   const status = document.querySelector("#input-status");
   let socket, terminal, generation = 0, target = "", connecting, resolveReady, rejectReady, readyTimer, screenTimer;
   let observing = false, inputId = 0, lastInput = Promise.resolve(), pending = new Map();
+  const interruptedClaude = new Map();
   let question = null, answered = "", connected = false, goalNotice = "";
   let hasFrame = false, composingPaste = false;
   let theme = { background: "#11181d", foreground: "#e1e8ed" };
@@ -162,12 +163,23 @@ export function initTerminal({ api, selected, route = session => `sessions/${enc
     async interrupt() {
       if (!available()) throw new Error("작업을 멈추려면 세션의 터미널 연결을 확인해 주세요.");
       if (question) return;
-      const current = generation;
-      await input("\x1b");
+      const session = selected(), current = generation;
+      const interruption = input("\x1b");
+      if (session.provider === "claude") interruptedClaude.set(session.id, interruption);
+      try { await interruption; }
+      catch (error) {
+        if (interruptedClaude.get(session.id) === interruption) interruptedClaude.delete(session.id);
+        throw error;
+      }
       if (current === generation) notify("작업 취소 키를 전달했습니다.");
     },
     async sendText(value, record) {
     const id = selected()?.id;
+    const interruption = interruptedClaude.get(id);
+    if (interruption) {
+      await interruption;
+      if (id !== selected()?.id) throw new Error("입력 대상이 변경됐습니다. 메시지는 전송하지 않았습니다.");
+    }
     const ready = await open();
     if (!ready || id !== selected()?.id || !connected || socket?.readyState !== WebSocket.OPEN) throw new Error("세션 연결을 확인해 주세요. 메시지는 전송하지 않았습니다.");
     if (nativeQuestion(lines(), selected().provider)) throw new Error("대기 중인 질문에 먼저 응답해 주세요. 작성한 메시지는 보관했습니다.");
@@ -175,6 +187,13 @@ export function initTerminal({ api, selected, route = session => `sessions/${enc
     const recorded = record ? await record() : undefined;
     if (current !== generation || id !== selected()?.id) throw new Error("입력 대상이 변경됐습니다. 메시지는 전송하지 않았습니다.");
     if (nativeQuestion(lines(), selected().provider)) throw new Error("대기 중인 질문에 먼저 응답해 주세요. 작성한 메시지는 보관했습니다.");
+    if (interruption) {
+      // Claude can restore the interrupted prompt. A single Ctrl+C clears that
+      // native draft before this web composer submits a replacement.
+      await input("\x03", undefined, ws);
+      if (interruptedClaude.get(id) === interruption) interruptedClaude.delete(id);
+      if (current !== generation || id !== selected()?.id) throw new Error("입력 대상이 변경됐습니다. 메시지는 전송하지 않았습니다.");
+    }
     // xterm applies newline and bracketed-paste handling and emits onData synchronously.
     composingPaste = true;
     const readOnly = terminal.options.disableStdin;

@@ -89,6 +89,29 @@ test('direct input preserves an emoji across native paste chunks', async t => {
   assert.deepEqual(Buffer.concat(chunks), Buffer.from(message + '\r'));
 });
 
+test('the first Claude web send after Esc submits only the new text', async t => {
+  const { controls, connect } = fixture(t, 'working'), socket = await connect();
+  const send = socket.send.bind(socket);
+  const submissions = [];
+  let nativeDraft = '';
+  t.mock.method(socket, 'send', raw => {
+    const { data } = JSON.parse(raw);
+    if (data === '\x1b') nativeDraft = 'interrupted request\nsecond line';
+    else if (data === '\x03') nativeDraft = '';
+    else if (data === '\r') { submissions.push(nativeDraft); nativeDraft = ''; }
+    else nativeDraft += data;
+    send(raw);
+  });
+  const interrupt = controls.interrupt();
+  await controls.sendText('new request');
+  await interrupt;
+  assert.deepEqual(submissions, ['new request']);
+
+  nativeDraft = 'a terminal draft';
+  await controls.sendText(' is preserved');
+  assert.deepEqual(submissions, ['new request', 'a terminal draft is preserved']);
+});
+
 test('answering an approval once leaves a following unknown question accessible', async t => {
   const { controls, connect, elements } = fixture(t);
   const screen = fs.readFileSync(new URL('./fixtures/native-questions/claude-command.txt', import.meta.url), 'utf8');
