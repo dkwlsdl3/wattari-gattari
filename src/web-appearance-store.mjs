@@ -15,7 +15,7 @@ function desktopAppearance(value) {
 }
 
 function appearance(value) {
-  const { theme, fonts } = value ?? {};
+  const { theme, fonts, localPcName } = value ?? {};
   if (typeof theme?.preset !== "string" || !fontFields.every(key => typeof fonts?.[key] === "string")) {
     throw Object.assign(new Error("테마와 글꼴 설정을 확인해 주세요."), { status: 400 });
   }
@@ -24,9 +24,13 @@ function appearance(value) {
   if (custom !== null && (typeof custom?.base !== "string" || !colorFields.every(validColor))) {
     throw Object.assign(new Error("사용자 지정 색상 설정을 확인해 주세요."), { status: 400 });
   }
+  if (localPcName !== undefined && (typeof localPcName !== "string" || localPcName.length > 80 || /\p{Cc}/u.test(localPcName))) {
+    throw Object.assign(new Error("PC 표시 이름은 한 줄, 최대 80자까지 입력할 수 있습니다."), { status: 400 });
+  }
   return {
     theme: { preset: theme.preset, custom: custom && { base: custom.base, colors: Object.fromEntries(colorFields.map(key => [key, custom.colors[key]])) } },
     fonts: Object.fromEntries(fontFields.map(key => [key, fonts[key]])),
+    ...(localPcName === undefined ? {} : { localPcName: localPcName.trim() }),
   };
 }
 
@@ -47,6 +51,10 @@ export class WebAppearanceStore {
 
   save(value, { importLegacy = false } = {}) {
     const saved = appearance(value);
+    if (saved.localPcName === undefined && !importLegacy) {
+      const existing = this.load()?.localPcName;
+      if (existing !== undefined) saved.localPcName = existing;
+    }
     return this.#publish(this.filePath, saved, importLegacy) ? saved : this.load();
   }
 

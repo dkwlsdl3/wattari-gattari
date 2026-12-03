@@ -5,6 +5,7 @@
         <div class="settings-tabs" role="tablist" aria-label="웹 설정 항목">
           <button type="button" role="tab" id="theme-tab" aria-controls="theme-panel" aria-selected="true">테마</button>
           <button type="button" role="tab" id="font-tab" aria-controls="font-panel" aria-selected="false" tabindex="-1">글꼴</button>
+          <button type="button" role="tab" id="pc-tab" aria-controls="pc-panel" aria-selected="false" tabindex="-1">PC</button>
         </div>
       </div>
       <div class="settings-body">
@@ -48,6 +49,10 @@
  M src/web/app.mjs</code></pre>
           </div>
           <p class="muted font-note">이 기기에 없는 글꼴은 같은 계열의 기본 글꼴로 표시됩니다.</p>
+        </section>
+        <section id="pc-panel" role="tabpanel" aria-labelledby="pc-tab" hidden>
+          <label for="local-pc-name">PC 표시 이름</label>
+          <input id="local-pc-name" type="text" maxlength="80" placeholder="기본 PC 이름">
         </section>
       </div>
       <div class="actions">

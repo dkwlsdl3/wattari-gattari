@@ -12,7 +12,12 @@ const creator = "new-session";
 const layoutKey = "waga:desktop-windows";
 const frames = new Map();
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const providers = {
+  codex: { label: "Codex", icon: "/codex-icon.png" },
+  claude: { label: "Claude", icon: "/claude-icon.svg" },
+};
 let sessions = new Map(), localRows = [], remoteRows = [];
+let localHostName = "", localPcName = "";
 let refreshing = false, pickerMode = "sessions", pickerSelection = null, alertKey = "";
 let appearance = { wallpaper: "nebula", motion: true }, nebula;
 
@@ -24,9 +29,27 @@ function button(label, action) {
   return item;
 }
 
+function hostLabel(row) {
+  return row.hostName || localPcName || localHostName || "이 PC";
+}
+
 function titleOf(row) {
-  const provider = row.provider === "claude" ? "Claude" : "Codex";
-  return [row.hostName || "이 PC", provider, row.name].join(" · ");
+  return [hostLabel(row), providers[row.provider]?.label, row.name].filter(Boolean).join(" · ");
+}
+
+function renderCaption(caption, row, title) {
+  caption.title = title;
+  const provider = providers[row?.provider];
+  if (!provider) { caption.textContent = title; return; }
+  const host = document.createElement("span"), name = document.createElement("span");
+  host.className = "window-caption-host";
+  host.textContent = hostLabel(row);
+  name.className = "window-caption-name";
+  name.textContent = row.name;
+  const icon = new Image(20, 20);
+  icon.src = provider.icon;
+  icon.alt = icon.title = provider.label;
+  caption.replaceChildren(host, icon, name);
 }
 
 function updateActivity(forceId) {
@@ -68,8 +91,8 @@ function showWindow(id, title, bounds) {
   const titlebar = document.createElement("header");
   titlebar.setAttribute("data-wm-drag", "");
   const caption = document.createElement("span");
-  caption.setAttribute("data-wm-title", "");
-  caption.textContent = title;
+  caption.className = "window-caption";
+  renderCaption(caption, sessions.get(id), title);
   titlebar.append(caption,
     windowButton("최소화", "−", "data-wm-minimize"),
     windowButton("최대화 또는 복원", "□", "data-wm-maximize"),
@@ -309,7 +332,7 @@ function refreshDesktopRows() {
     if (entry.title === title) continue;
     entry.title = title;
     entry.frame.title = title;
-    entry.caption.textContent = title;
+    renderCaption(entry.caption, row, title);
     wm.update(id, { title });
     renamed = true;
   }
@@ -334,7 +357,8 @@ async function refreshSessions() {
       $("#desktop-connection").textContent = "연결됨";
       refreshDesktopRows();
     }).catch(error => { $("#desktop-connection").textContent = error.status === 401 ? "접속 링크 필요" : error.message; });
-    const remote = api("hosts").then(({ hosts }) => {
+    const remote = api("hosts").then(({ local, hosts }) => {
+      localHostName = local?.name ?? "";
       remoteRows = hosts.flatMap(host => host.sessions);
       refreshDesktopRows();
     }).catch(() => { remoteRows = []; refreshDesktopRows(); });
@@ -417,6 +441,10 @@ $("#background-form").onsubmit = async event => {
 
 const loadSettings = initSettings({ getItem: key => localStorage.getItem(key) }, {
   api,
+  onPcName(name) {
+    localPcName = name;
+    refreshDesktopRows();
+  },
   onSave() {
     for (const { frame } of frames.values()) {
       frame.contentWindow?.postMessage({ type: "waga:appearance-saved" }, location.origin);
@@ -427,12 +455,12 @@ try {
   const token = location.hash.slice(1);
   history.replaceState(null, "", location.pathname);
   if (token) await api("auth", { token });
-  void loadSettings();
+  const settingsReady = loadSettings();
   void api("desktop-appearance").then(saved => {
     appearance = saved;
     showWallpaper(saved.wallpaper, saved.motion);
   }).catch(error => { $("#background-status").textContent = error.message; });
-  await refreshSessions();
+  await Promise.all([settingsReady, refreshSessions()]);
   restoreWindows();
   setInterval(() => { void refreshSessions(); }, 4000);
   document.addEventListener("visibilitychange", () => { void refreshSessions(); });

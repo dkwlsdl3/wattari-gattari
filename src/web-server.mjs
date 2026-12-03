@@ -36,6 +36,8 @@ const ASSETS = new Map([
   ["/desktop", ["desktop.html", "text/html; charset=utf-8"]],
   ["/desktop.mjs", ["desktop.mjs", "text/javascript; charset=utf-8"]],
   ["/desktop.css", ["desktop.css", "text/css; charset=utf-8"]],
+  ["/codex-icon.png", ["codex-icon.png", "image/png"]],
+  ["/claude-icon.svg", ["claude-icon.svg", "image/svg+xml"]],
   ["/galaxy-3.4.0.min.js", ["vendor/galaxy-3.4.0.min.js", "text/javascript; charset=utf-8"]],
   ["/milky-way.jpg", ["milky-way.jpg", "image/jpeg"]],
   ["/api.mjs", ["api.mjs", "text/javascript; charset=utf-8"]],

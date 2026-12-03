@@ -1,18 +1,24 @@
 import { initThemeSettings } from "./theme.mjs";
 import { initFontSettings } from "./fonts.mjs";
 
-export function initSettings(storage, { api, onColors = () => {}, onFont = () => {}, onSave }) {
+export function initSettings(storage, { api, onColors = () => {}, onFont = () => {}, onPcName, onSave }) {
   const dialog = document.getElementById("settings-dialog");
   const form = document.getElementById("settings-form");
   const open = document.getElementById("open-settings");
   const status = document.getElementById("settings-status");
+  const pcName = document.getElementById("local-pc-name");
   const tablist = form.querySelector('[role="tablist"]');
   const tabs = [...tablist.querySelectorAll('[role="tab"]')];
   const theme = initThemeSettings(onColors), fonts = initFontSettings(onFont);
-  let active = tabs[0], saving = false;
-  const read = () => ({ theme: theme.read(), fonts: fonts.read() });
-  const apply = value => { theme.load(value?.theme); fonts.load(value?.fonts); };
-  const restore = () => { theme.restore(); fonts.restore(); };
+  let active = tabs[0], saving = false, savedPcName = "";
+  const read = () => ({ theme: theme.read(), fonts: fonts.read(), localPcName: pcName.value.trim() });
+  const apply = value => {
+    theme.load(value?.theme);
+    fonts.load(value?.fonts);
+    savedPcName = pcName.value = value?.localPcName ?? "";
+    onPcName?.(savedPcName);
+  };
+  const restore = () => { theme.restore(); fonts.restore(); pcName.value = savedPcName; };
   function legacy(key) {
     try {
       const value = JSON.parse(storage.getItem(key));

@@ -333,6 +333,11 @@ test("web appearance follows the Waga configuration across origins and imports b
   assert.deepEqual(await (await first.get(background)).json(), nebula);
   assert.equal((await second.post(background, { ...chosen, wallpaper: "https://elsewhere.example" })).status, 400);
   assert.deepEqual(await (await second.get(route)).json(), { appearance: modified });
+  const named = { ...modified, localPcName: "Work" };
+  assert.deepEqual(await (await first.post(route, { ...named, localPcName: " Work " })).json(), { appearance: named });
+  assert.deepEqual(await (await second.get(route)).json(), { appearance: named });
+  assert.deepEqual(await (await second.post(route, modified)).json(), { appearance: named });
+  assert.equal((await first.post(route, { ...named, localPcName: "line\nbreak" })).status, 400);
 });
 
 test("session discovery is coalesced and preview uses server identities without exposing sockets", async t => {
