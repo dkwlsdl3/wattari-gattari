@@ -2,7 +2,7 @@
   --desk-fg:#edf1fa;--desk-muted:#a9b3c9;--desk-border:#d7e2ff26;
   --desk-panel:#151b2b;--desk-glass:#111828e8;--desk-accent:#abc3f7;
 }
-.desktop-page{color:var(--desk-fg);background:#090d17;isolation:isolate}
+.desktop-page{--desk-taskbar-height:47px;color:var(--desk-fg);background:#090d17;isolation:isolate}
 .desktop-page button:where(:not(:is(#settings-dialog,#conversation-search) *)){color:inherit;border-color:var(--desk-border);background:#e8efff0b}
 .desktop-page button:where(:not(:is(#settings-dialog,#conversation-search) *)):hover{background:#e8efff1f;border-color:#bbd0ff64}
 .desktop-page .primary:where(:not(#settings-dialog *)){background:#6686c955;border-color:#abc3f788}
@@ -37,7 +37,7 @@
 #desktop{position:relative;display:block;flex:1;min-height:0;overflow:hidden;isolation:isolate}
 #desktop-empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;background:radial-gradient(ellipse at center,#080c1875 0%,transparent 48%)}
 #desktop-empty h1{font-size:clamp(25px,4vw,46px);letter-spacing:-.045em;font-weight:580;text-shadow:0 3px 20px #000}
-#wallpaper-credit{flex:none;margin:0 11px 6px;color:#e8edf9;text-shadow:0 1px 4px #000;font-size:11px;white-space:nowrap}
+#wallpaper-credit{position:absolute;right:11px;bottom:6px;z-index:0;color:#e8edf9;text-shadow:0 1px 4px #000;font-size:11px;white-space:nowrap}
 .desktop-window{flex-direction:column;min-width:0;min-height:0;border-radius:12px;border:1px solid #afc0f069;background:#171c2b;box-shadow:0 21px 80px #0009;overflow:hidden}
 .desktop-window:not([hidden]){display:flex}
 .desktop-window[data-wm-focused]{border-color:#b9ccff;box-shadow:0 25px 88px #000c}
@@ -50,7 +50,7 @@
 .desktop-window[data-wm-stage="maximized"]::after{display:none}
 .desktop-window iframe{width:100%;height:100%;border:0;display:block}
 .desktop-bottom-bar{display:flex;align-items:flex-end;background:var(--desk-glass);border-top:1px solid var(--desk-border);backdrop-filter:blur(16px)}
-#desktop-taskbar{display:flex;align-items:center;gap:12px;flex:1;min-width:0;min-height:47px;padding:6px 14px}
+#desktop-taskbar{display:flex;align-items:center;gap:12px;flex:1;min-width:0;min-height:var(--desk-taskbar-height);padding:6px 14px}
 #taskbar-buttons{display:flex;flex:1;min-width:0;gap:6px;overflow:auto}
 #taskbar-buttons button{max-width:198px;flex:none;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;font-size:12px;padding:6px 10px}
 #taskbar-buttons [aria-pressed=true]{background:#7297dc49;border-color:#b0c9fb90}
@@ -66,7 +66,7 @@
   .desktop-top-edge:is(:hover,:has(:focus-visible)) .desktop-toolbar,
   .desktop-bottom-edge:is(:hover,:has(:focus-visible)) #desktop-taskbar{opacity:1;pointer-events:auto}
   .desktop-bottom-edge:is(:hover,:has(:focus-visible)) .desktop-bottom-bar{background:var(--desk-glass);border-color:var(--desk-border);backdrop-filter:blur(16px);pointer-events:auto}
-  #wallpaper-credit{pointer-events:auto}
+  #wallpaper-credit{bottom:calc(var(--desk-taskbar-height) + 6px)}
 }
 .desktop-page dialog:where(:not(#settings-dialog,#conversation-search)){width:min(465px,calc(100vw - 28px));color:var(--desk-fg);background:var(--desk-panel);border-color:var(--desk-border)}
 .desktop-page dialog::backdrop{background:#04081799}
