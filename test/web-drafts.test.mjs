@@ -26,6 +26,7 @@ test("a late server restore preserves a draft already being edited and saves aga
   });
   drafts.load("codex:A", "");
   drafts.set("codex:A", "입력 중인 초안");
+  assert.equal(drafts.status("codex:A"), "");
   loading.resolve({ revision: "loaded-revision", text: "서버의 이전 초안" });
   await loading.promise;
   await drafts.flush("codex:A");

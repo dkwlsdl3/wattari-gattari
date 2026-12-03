@@ -18,10 +18,7 @@ export class ServerDraftStore {
   }
 
   get(id) { return this.rows.get(id)?.text ?? ""; }
-  status(id) {
-    const row = this.rows.get(id);
-    return row?.error || (row?.dirty ? "초안 저장 중…" : "");
-  }
+  status(id) { return this.rows.get(id)?.error ?? ""; }
   hasUnsaved() { return [...this.rows.values()].some(row => row.dirty); }
 
   set(id, text) {
