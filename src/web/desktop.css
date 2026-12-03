@@ -25,6 +25,7 @@
 [data-wallpaper]:not([data-wallpaper="milky-way"]) #wallpaper-credit{display:none}
 [data-motion="false"] .desktop-wallpaper::before,[data-motion="false"] .desktop-wallpaper::after{animation:none}
 @media(prefers-reduced-motion:reduce){.desktop-wallpaper::before,.desktop-wallpaper::after{animation:none}}
+.desktop-edge{flex:none}
 .desktop-toolbar{min-height:58px;justify-content:flex-start;gap:10px;padding:8px 18px;background:var(--desk-glass);border-color:var(--desk-border);flex-wrap:wrap;backdrop-filter:blur(16px)}
 .desktop-toolbar .brand{margin-right:8px}.desktop-toolbar button{padding:7px 10px;white-space:nowrap}.desktop-toolbar kbd{margin-left:5px}
 #desktop-connection{margin-left:auto;color:var(--desk-muted);font-size:12px}
@@ -36,7 +37,7 @@
 #desktop{position:relative;display:block;flex:1;min-height:0;overflow:hidden;isolation:isolate}
 #desktop-empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;background:radial-gradient(ellipse at center,#080c1875 0%,transparent 48%)}
 #desktop-empty h1{font-size:clamp(25px,4vw,46px);letter-spacing:-.045em;font-weight:580;text-shadow:0 3px 20px #000}
-#wallpaper-credit{position:absolute;right:11px;bottom:6px;color:#e8edf9;text-shadow:0 1px 4px #000;font-size:11px;z-index:0}
+#wallpaper-credit{flex:none;margin:0 11px 6px;color:#e8edf9;background:#090d17d9;border-radius:4px;padding:2px 5px;font-size:11px;white-space:nowrap}
 .desktop-window{flex-direction:column;min-width:0;min-height:0;border-radius:12px;border:1px solid #afc0f069;background:#171c2b;box-shadow:0 21px 80px #0009;overflow:hidden}
 .desktop-window:not([hidden]){display:flex}
 .desktop-window[data-wm-focused]{border-color:#b9ccff;box-shadow:0 25px 88px #000c}
@@ -48,11 +49,25 @@
 .desktop-window[data-wm-stage="maximized"] [data-wm-content]{padding:0}
 .desktop-window[data-wm-stage="maximized"]::after{display:none}
 .desktop-window iframe{width:100%;height:100%;border:0;display:block}
-#desktop-taskbar{display:flex;align-items:center;gap:12px;min-height:47px;padding:6px 14px;background:var(--desk-glass);border-top:1px solid var(--desk-border);backdrop-filter:blur(16px)}
+.desktop-bottom-bar{display:flex;align-items:flex-end;background:var(--desk-glass);border-top:1px solid var(--desk-border);backdrop-filter:blur(16px)}
+#desktop-taskbar{display:flex;align-items:center;gap:12px;flex:1;min-width:0;min-height:47px;padding:6px 14px}
 #taskbar-buttons{display:flex;flex:1;min-width:0;gap:6px;overflow:auto}
 #taskbar-buttons button{max-width:198px;flex:none;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;font-size:12px;padding:6px 10px}
 #taskbar-buttons [aria-pressed=true]{background:#7297dc49;border-color:#b0c9fb90}
 .desktop-key-hint{color:var(--desk-muted);white-space:nowrap;font-size:12px}
+@media(hover:hover) and (pointer:fine){
+  .desktop-edge{position:relative;height:0;z-index:3;pointer-events:none}
+  .desktop-edge::before{content:"";position:absolute;inset-inline:0;height:16px;pointer-events:auto}
+  .desktop-top-edge::before,.desktop-toolbar{top:0}
+  .desktop-bottom-edge::before,.desktop-bottom-bar{bottom:0}
+  .desktop-toolbar,.desktop-bottom-bar{position:absolute;inset-inline:0}
+  .desktop-toolbar,#desktop-taskbar{opacity:0}
+  .desktop-bottom-bar{background:transparent;border-color:transparent;backdrop-filter:none}
+  .desktop-top-edge:is(:hover,:has(:focus-visible)) .desktop-toolbar,
+  .desktop-bottom-edge:is(:hover,:has(:focus-visible)) #desktop-taskbar{opacity:1;pointer-events:auto}
+  .desktop-bottom-edge:is(:hover,:has(:focus-visible)) .desktop-bottom-bar{background:var(--desk-glass);border-color:var(--desk-border);backdrop-filter:blur(16px);pointer-events:auto}
+  #wallpaper-credit{pointer-events:auto}
+}
 .desktop-page dialog{width:min(465px,calc(100vw - 28px));color:var(--desk-fg);background:var(--desk-panel);border-color:var(--desk-border)}
 .desktop-page dialog::backdrop{background:#04081799}
 .desktop-dialog-heading{display:flex;justify-content:space-between;align-items:center;gap:10px}
