@@ -160,7 +160,6 @@ main:has(#review-panel:not([hidden])){grid-template-columns:minmax(245px,1fr) mi
 #question-choices{flex-shrink:0;margin:0;padding-inline-start:24px;list-style:decimal}
 #question-choices li + li{margin-top:6px}
 #question-choices button{width:100%;text-align:left;white-space:pre-line}
-#native-output-toggle{margin:8px clamp(4px,2vw,16px);padding:4px 8px;font-size:12px}
 #native-fallback{display:flex;flex-direction:column;overflow:hidden;margin:0 clamp(4px,2vw,16px)}
 .native-input-hint{margin:0;padding:4px 8px;font-size:12px}
 #terminal-viewport{display:flex;flex-direction:column-reverse;max-height:min(400px,45vh);overflow:auto;overscroll-behavior:contain;background:var(--bg)}

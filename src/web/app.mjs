@@ -16,7 +16,6 @@ const paneSession = embedded ? new URLSearchParams(location.search).get("session
 const creationPane = embedded && paneSession === null;
 let paneActive = !embedded, paneCreated = false;
 let waitingFocusRequested = false;
-let nativeOutputSession, nativeOutputOpen = false;
 if (embedded) document.body.classList.add("window-pane");
 function notifyDesktop(type, detail) {
   if (embedded) window.parent.postMessage({ type, detail }, location.origin);
@@ -320,20 +319,11 @@ function renderSessionStatus() {
   });
 }
 function renderNativeInput() {
-  const id = localSession()?.id;
-  if (id !== nativeOutputSession) { nativeOutputSession = id; nativeOutputOpen = false; }
-  const terminal = $("#native-fallback"), toggle = $("#native-output-toggle"), hint = $("#native-input-hint");
-  const available = controls.available(), needsInput = controls.needsInput();
-  const showToggle = available && !needsInput, showTerminal = available && (needsInput || nativeOutputOpen);
-  if (terminal.hidden === showTerminal || toggle.hidden === showToggle || hint.hidden === needsInput) {
+  const terminal = $("#native-fallback"), needsInput = controls.needsInput();
+  if (terminal.hidden === needsInput) {
     const hadFocus = terminal.contains(document.activeElement);
-    updateConversationEnd(() => {
-      terminal.hidden = terminal.inert = !showTerminal;
-      toggle.hidden = !showToggle;
-      toggle.setAttribute("aria-expanded", String(showTerminal));
-      hint.hidden = !needsInput;
-    });
-    if (!showTerminal && hadFocus) (session() ? $("#message") : $("#session-search")).focus({ preventScroll: true });
+    updateConversationEnd(() => { terminal.hidden = terminal.inert = !needsInput; });
+    if (!needsInput && hadFocus) (session() ? $("#message") : $("#session-search")).focus({ preventScroll: true });
   }
   controls.syncInput();
   focusAttention();
@@ -843,10 +833,6 @@ const historyStream = initHistoryStream({ onPage(identity, page) {
 const controls = initTerminal({ api, selected: localSession, onChange: renderDetail, onProgress: renderSessionStatus, onView: renderNativeInput, onActivity: () => {
   if (!document.hidden && !historyStream.live() && !activityTimer) activityTimer = setTimeout(() => { activityTimer = null; if (!document.hidden && !historyStream.live()) void loadHistory(); }, 250);
 } });
-$("#native-output-toggle").onclick = () => {
-  nativeOutputOpen = !nativeOutputOpen;
-  renderNativeInput();
-};
 $("#connect-session").addEventListener("click", async () => {
   try {
     const selected = session();
@@ -1172,7 +1158,7 @@ if (embedded) {
   document.addEventListener("pointerdown", () => notifyDesktop("waga:window-focus"), { passive: true });
   document.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.isComposing || event.repeat || !event.altKey || event.ctrlKey || event.metaKey
-      || document.querySelector("dialog[open]") || (controls.needsInput() && event.target.closest?.("#native-fallback"))) return;
+      || document.querySelector("dialog[open]") || event.target.closest?.("#native-fallback")) return;
     const shortcut = !event.shiftKey && ["KeyF", "KeyN", "KeyW", "KeyS", "KeyI", "KeyD"].includes(event.code)
       || event.shiftKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.code);
     if (!shortcut) return;
