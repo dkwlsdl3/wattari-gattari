@@ -41,7 +41,7 @@ export function historyStreams(bridge, { onPage = () => {} } = {}) {
           entry.timer = setTimeout(async () => {
             entry.timer = null; entry.reading = true; entry.dirty = false;
             try {
-              const value = await bridge.history(session, { activities: true });
+              const value = await bridge.history(session, { activities: true, includeProgress: session.provider === "codex" });
               if (entry.stopped) return;
               onPage(session, value);
               entry.value = value;

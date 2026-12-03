@@ -239,7 +239,7 @@ export class CodexProvider {
     } finally { await client.close(); }
   }
 
-  async history(session, { cursor, signal, activities = false } = {}) {
+  async history(session, { cursor, signal, activities = false, includeProgress = false } = {}) {
     const daemon = await this.daemonInfo({ start: false });
     this.#assertDaemonAvailable(daemon);
     const client = await this.#clientFactory(daemon.socketPath);
@@ -252,19 +252,28 @@ export class CodexProvider {
         const row = codexConversationItem(entry, `${cursor ?? "latest"}:${index}`, activities);
         return row ? [row] : [];
       }).reverse();
-      if (activities) await this.#includeTurnDurations(client, session.nativeId, messages, boundedSignal);
-      return { messages, nextCursor: page.nextCursor ?? null };
+      const progress = activities
+        ? await this.#includeTurnTiming(client, session.nativeId, messages, boundedSignal, includeProgress && cursor == null)
+        : undefined;
+      return { messages, nextCursor: page.nextCursor ?? null, ...(progress ? { progress } : {}) };
     } finally { await client.close(); }
   }
 
-  async #includeTurnDurations(client, threadId, messages, signal) {
+  async #includeTurnTiming(client, threadId, messages, signal, includeProgress) {
     const cacheKey = turnId => `${threadId}:${turnId}`;
     const missing = new Set(messages.map(row => row.turnId).filter(turnId => turnId && !this.#turnDurations.has(cacheKey(turnId))));
-    if (missing.size) {
+    let progress;
+    if (missing.size || includeProgress) {
       const timingSignal = AbortSignal.any([signal, AbortSignal.timeout(1_000)]);
+      const read = (method, params) => client.request(method, params, { signal: timingSignal });
       try {
-        const read = (method, params) => client.request(method, params, { signal: timingSignal });
+        let latest = true;
         for await (const turns of pages(read, "thread/turns/list", { threadId, limit: 100, sortDirection: "desc", itemsView: "notLoaded" })) {
+          if (latest && includeProgress && turns[0]?.status === "inProgress") {
+            const { startedAt } = turns[0];
+            progress = { startedAt: Number.isFinite(startedAt) ? startedAt * 1000 : null };
+          }
+          latest = false;
           for (const turn of turns) {
             missing.delete(turn.id);
             const key = cacheKey(turn.id);
@@ -277,12 +286,22 @@ export class CodexProvider {
       } catch {
         // Turn timing is supplemental. A daemon without this endpoint can still serve messages.
       }
+      if (progress) {
+        try {
+          let count = 0;
+          for await (const terminals of pages(read, "thread/backgroundTerminals/list", { threadId })) count += terminals.length;
+          progress.backgroundTerminals = count;
+        } catch {
+          // Some App Server versions expose turn timing but not the terminal list.
+        }
+      }
     }
     for (const row of messages) {
       const duration = this.#turnDurations.get(cacheKey(row.turnId));
       if (Number.isFinite(duration)) row.turnDurationMs = duration;
     }
     while (this.#turnDurations.size > 1000) this.#turnDurations.delete(this.#turnDurations.keys().next().value);
+    return progress;
   }
 
   async execution(session, { cursor, signal } = {}) {

@@ -1,13 +1,13 @@
 import { Terminal } from "/xterm.mjs";
 import { nativeQuestion } from "./native-question.mjs";
 
-export function initTerminal({ api, selected, onChange = () => {}, onActivity = () => {}, onProgress = () => {}, onView = () => {} }) {
+export function initTerminal({ api, selected, onChange = () => {}, onActivity = () => {}, onGoalNotice = () => {}, onView = () => {} }) {
   const host = document.querySelector("#terminal-screen");
   const panel = document.querySelector("#session-question"), text = document.querySelector("#question-text"), choices = document.querySelector("#question-choices");
   const status = document.querySelector("#input-status");
   let socket, terminal, generation = 0, target = "", connecting, resolveReady, rejectReady, readyTimer, screenTimer;
   let observing = false, inputId = 0, lastInput = Promise.resolve(), pending = new Map();
-  let question = null, answered = "", connected = false, progress = "", goalNotice = "";
+  let question = null, answered = "", connected = false, goalNotice = "";
   let hasFrame = false, composingPaste = false;
   let theme = { background: "#11181d", foreground: "#e1e8ed" };
   let font;
@@ -20,11 +20,10 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
     terminal.options.disableStdin = !writable;
     terminal.textarea.tabIndex = writable ? 0 : -1;
   }
-  function setStatus(nextProgress, nextGoalNotice = "") {
-    if (nextProgress === progress && nextGoalNotice === goalNotice) return;
-    progress = nextProgress;
-    goalNotice = nextGoalNotice;
-    onProgress();
+  function setGoalNotice(message) {
+    if (message === goalNotice) return;
+    goalNotice = message;
+    onGoalNotice();
   }
   const notify = message => { status.textContent = message; onChange(); };
   const lines = () => Array.from({ length: terminal.rows }, (_, i) => terminal.buffer.active.getLine(terminal.buffer.active.viewportY + i)?.translateToString(true) ?? "");
@@ -36,7 +35,7 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
     socket?.close(); socket = null; terminal?.dispose(); terminal = null;
     for (const { reject, timer } of pending.values()) { clearTimeout(timer); reject(error ?? new Error("입력 연결이 종료됐습니다. 전송 여부를 확인해 주세요.")); }
     pending.clear(); lastInput = Promise.resolve();
-    setStatus("");
+    setGoalNotice("");
     host.replaceChildren(); panel.hidden = true; question = null; answered = ""; hasFrame = false;
     onView();
   }
@@ -91,7 +90,7 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
       connected = true; clearTimeout(readyTimer); resolveReady?.(true); resolveReady = rejectReady = null;
       notify(next ? "승인 요청에 응답해 주세요." : "");
     }
-    setStatus(next ? "" : nativeProgress(screen), session.provider === "codex" ? nativeCodexGoalNotice(screen) : "");
+    setGoalNotice(session.provider === "codex" ? nativeCodexGoalNotice(screen) : "");
     onActivity();
   }
   async function open({ observe = false } = {}) {
@@ -145,7 +144,7 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
     })();
     return connecting;
   }
-  return { open, disconnect: () => { release(); target = ""; }, observe: () => open({ observe: true }), progress: () => progress,
+  return { open, disconnect: () => { release(); target = ""; }, observe: () => open({ observe: true }),
     goalNotice: () => goalNotice,
     setTheme(colors) { theme = colors; if (terminal) terminal.options.theme = colors; },
     setFont(options) {
@@ -194,22 +193,4 @@ export function nativeCodexGoalNotice(screen) {
     if (text === noGoal) return noGoalNotice;
   }
   return "";
-}
-
-export function elapsedLabel(seconds) {
-  return seconds < 60 ? `${seconds}초` : `${Math.floor(seconds / 60)}분 ${seconds % 60}초`;
-}
-
-// Extract only the native status row confirmed by the Codex screen fixture.
-// Terminal content remains transport data, never an assistant message.
-export function nativeProgress(screen) {
-  const working = /^\s*(?:[•◦] )?Working \(/;
-  const line = screen.findLast(line => working.test(line) && line.includes("esc to interrupt"));
-  if (!line) return "";
-  const status = line.replace(working, "").replace(" • esc to interrupt", "")
-    .replace(/^(?:(\d+)h )?(?:(\d+)m )?(\d+)s(?=\))/, (_, hours = "0", minutes = "0", seconds) =>
-      elapsedLabel(Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)));
-  return `작업 중 (${status}`.trimEnd().split(" · ").filter(part => !part.startsWith("/"))
-    .map(part => part.replace(/^(\d+) background terminals? running$/, "백그라운드 터미널 $1개 실행 중"))
-    .join(" · ").slice(0, 240);
 }

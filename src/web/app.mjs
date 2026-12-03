@@ -1,5 +1,5 @@
 import Sortable from "/sortable.mjs";
-import { elapsedLabel, initTerminal } from "./terminal.mjs";
+import { initTerminal } from "./terminal.mjs";
 import { DraftStore } from "./drafts.mjs";
 import { conversationItems, mergeMessages } from "./conversation.mjs";
 import { initHistoryStream, mergeLatestHistory } from "./history-stream.mjs";
@@ -292,14 +292,22 @@ function updateConversationEnd(update) {
   update();
   keepLatestInView();
 }
+function elapsedLabel(seconds) {
+  return seconds < 60 ? `${seconds}초` : `${Math.floor(seconds / 60)}분 ${seconds % 60}초`;
+}
 function renderSessionStatus() {
   const selected = session(), status = $("#session-status");
   const goalStatus = $("#native-goal-status"), goalNotice = selected ? controls.goalNotice() : "";
-  const progress = controls.progress();
-  const state = progress ? "working" : selected?.status ?? "unavailable";
-  let label = selected ? progress || nativeStates[state] || "상태 미확인" : "";
-  if (selected && !progress && state === "working") {
-    const activity = histories.get(`${selected.id}:${selected.cwd}`)?.messages.findLast(row => row.role === "activity" && row.kind !== "session-event");
+  const history = selected && histories.get(`${selected.id}:${selected.cwd}`);
+  const progress = history?.progress;
+  const needsInput = selected?.status === "needs-input" || !$("#session-question").hidden;
+  const state = needsInput ? "needs-input" : progress ? "working" : selected?.status ?? "unavailable";
+  let label = selected ? nativeStates[state] || "상태 미확인" : "";
+  if (progress && state === "working") {
+    if (Number.isFinite(progress.startedAt)) label += ` (${elapsedLabel(Math.max(0, Math.floor((Date.now() - progress.startedAt) / 1000)))})`;
+    if (progress.backgroundTerminals > 0) label += ` · 백그라운드 터미널 ${progress.backgroundTerminals}개 실행 중`;
+  } else if (state === "working") {
+    const activity = history?.messages.findLast(row => row.role === "activity" && row.kind !== "session-event");
     if (activity?.state === "running") {
       label += ` · ${activity.tool || "도구 실행"}`;
       const seconds = Math.floor((Date.now() - new Date(activity.timestamp).getTime()) / 1000);
@@ -657,7 +665,7 @@ async function loadHistory(older = false, streamedPage) {
       try {
         const merged = await mergeLatestHistory(current, page, cursor => isCurrent() ? readPage(cursor) : null);
         if (!merged) break;
-        Object.assign(current, merged, { loaded: true });
+        Object.assign(current, merged, { loaded: true, progress: page.progress });
         showSkipped(merged);
       } catch (error) { showError(error); }
     }
@@ -827,7 +835,7 @@ const historyStream = initHistoryStream({ onPage(identity, page) {
   clearStreamWarning();
   void loadHistory(false, page);
 }, onError: message => { streamWarning = message; notice(message); } });
-const controls = initTerminal({ api, selected: localSession, onChange: renderDetail, onProgress: renderSessionStatus, onView: renderNativeInput, onActivity: () => {
+const controls = initTerminal({ api, selected: localSession, onChange: renderDetail, onGoalNotice: renderSessionStatus, onView: renderNativeInput, onActivity: () => {
   if (!document.hidden && !historyStream.live() && !activityTimer) activityTimer = setTimeout(() => { activityTimer = null; if (!document.hidden && !historyStream.live()) void loadHistory(); }, 250);
 } });
 $("#connect-session").addEventListener("click", async () => {

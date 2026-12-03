@@ -751,7 +751,7 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
         if (!session) throw fail(404, "세션을 찾을 수 없습니다.");
         const cursor = url.searchParams.get("cursor");
         if (cursor !== null && (!cursor || cursor.length > 4096)) throw fail(400, "잘못된 대화 페이지입니다.");
-        const page = await bridge.history(session, { cursor, activities: true });
+        const page = await bridge.history(session, { cursor, activities: true, includeProgress: !cursor && session.provider === "codex" });
         if (!cursor) trackPage(session, page);
         json(response, 200, page); return;
       }

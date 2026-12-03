@@ -803,17 +803,23 @@ test("Codex conversation reads native turn timing across older pages", async () 
       data: [{ turnId: "older-turn", item: { id: "answer", type: "agentMessage", text: "이전 답변" } }],
       nextCursor: "native-items-cursor",
     };
+    if (method === "thread/backgroundTerminals/list") {
+      const terminal = { itemId: "running-command", processId: params.cursor ?? "first", command: "sleep 90", cwd: "/tmp/waga-proof-progress" };
+      return { data: [terminal], nextCursor: params.cursor ? null : "native-terminals-cursor" };
+    }
     assert.equal(method, "thread/turns/list");
     assert.equal(params.itemsView, "notLoaded");
     return params.cursor ? { data: [{ id: "older-turn", durationMs: 526_841, completedAt: 1796266338 }] }
-      : { data: [{ id: "active-turn", durationMs: null, completedAt: null }], nextCursor: "native-turn-cursor" };
+      : { data: [{ id: "active-turn", status: "inProgress", startedAt: 1796266338, durationMs: null, completedAt: null }], nextCursor: "native-turn-cursor" };
   });
   const session = { nativeId: "proof" };
-  const page = await provider.history(session, { activities: true });
+  const page = await provider.history(session, { activities: true, includeProgress: true });
   assert.equal(page.messages[0].turnDurationMs, 526_841);
   assert.equal(page.nextCursor, "native-items-cursor");
+  assert.deepEqual(page.progress, { startedAt: 1796266338000, backgroundTerminals: 2 });
   const cached = await provider.history(session, { activities: true });
   assert.equal(cached.messages[0].turnDurationMs, 526_841);
+  assert.equal(cached.progress, undefined);
   assert.equal(calls.filter(([method]) => method === "thread/turns/list").length, 2);
 });
 

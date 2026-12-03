@@ -10,7 +10,7 @@ const aliases = new Map([
 const hooks = registerHooks({ resolve(specifier, context, next) {
   return aliases.has(specifier) ? { url: aliases.get(specifier), shortCircuit: true } : next(specifier, context);
 } });
-const { initTerminal, nativeProgress, nativeCodexGoalNotice } = await import('../src/web/terminal.mjs');
+const { initTerminal, nativeCodexGoalNotice } = await import('../src/web/terminal.mjs');
 hooks.deregister();
 
 function fixture(t, api = () => new Promise(() => {})) {
@@ -48,23 +48,6 @@ test('an actual connection failure retains its original reason', async t => {
   await assert.rejects(controls.open(), /permission denied from provider/);
 });
 
-
-test('native progress uses only the status row, excluding response text and native keyboard commands', () => {
-  const screen = [
-    'A response that belongs in the conversation.',
-    'Working (45s • esc to interrupt) · 3 background terminals running · /ps to view · /stop to close',
-    '└ Tip: Use /title to choose what appears in your terminal’s title.',
-    '› Ask Codex to do anything',
-  ];
-  assert.equal(nativeProgress(screen), '작업 중 (45초) · 백그라운드 터미널 3개 실행 중');
-  for (const spinner of ['•', '◦']) {
-    const status = `  ${spinner} Working (5s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close`;
-    assert.equal(nativeProgress([status]), '작업 중 (5초) · 백그라운드 터미널 1개 실행 중');
-  }
-  assert.equal(nativeProgress(['• Working (4m 06s • esc to interrupt)']), '작업 중 (4분 6초)');
-  assert.equal(nativeProgress(['› Explain Working (45s • esc to interrupt)', 'A completed response']), '');
-  assert.equal(nativeProgress(['› Ask Codex to do anything']), '');
-});
 
 test('the latest Codex goal clear notice survives wrapping in the native screen', () => {
   const noGoal = ['• No goal to clear This thread does', 'not currently have a goal.'];
