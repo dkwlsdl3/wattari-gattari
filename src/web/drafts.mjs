@@ -14,7 +14,7 @@ export class DraftStore {
       for (const row of rows.slice(-maxDrafts)) {
         if (!Array.isArray(row)) continue;
         const [recipient, text, files] = row;
-        if (typeof recipient === "string" && typeof text === "string" && text.length <= 16000) {
+        if (typeof recipient === "string" && typeof text === "string") {
           this.legacy.set(recipient, { text, files });
         }
       }
@@ -23,7 +23,7 @@ export class DraftStore {
   storageKey(key) { return `${this.key}:${key}`; }
   get(key) {
     const text = this.#read(key)?.text;
-    return typeof text === "string" && text ? text.slice(0, 16000) : undefined;
+    return typeof text === "string" && text ? text : undefined;
   }
   getFiles(key) {
     const files = this.#read(key)?.files;
@@ -31,7 +31,7 @@ export class DraftStore {
       typeof file?.name === "string" && typeof file.path === "string" && file.path.startsWith("/")
     )) : [];
   }
-  set(key, text) { this.#save(key, text?.slice(0, 16000) ?? "", this.getFiles(key)); }
+  set(key, text) { this.#save(key, text ?? "", this.getFiles(key)); }
   setFiles(key, files) { this.#save(key, this.get(key) ?? "", files); }
   delete(key) { this.#save(key, "", []); }
   #read(key) {

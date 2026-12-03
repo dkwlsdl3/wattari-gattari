@@ -81,6 +81,14 @@ test('successful web submission sends the text and Enter with its recorded work 
   assert.equal(mockXterm.activeTerminal.options.disableStdin, true);
 });
 
+test('direct input preserves an emoji across native paste chunks', async t => {
+  const { controls, connect } = fixture(t, 'idle'), socket = await connect();
+  const message = 'x'.repeat(8191) + '🙂끝';
+  await controls.sendText(message);
+  const chunks = socket.writes.map(({ data }) => Buffer.from(data));
+  assert.deepEqual(Buffer.concat(chunks), Buffer.from(message + '\r'));
+});
+
 test('answering an approval once leaves a following unknown question accessible', async t => {
   const { controls, connect, elements } = fixture(t);
   const screen = fs.readFileSync(new URL('./fixtures/native-questions/claude-command.txt', import.meta.url), 'utf8');

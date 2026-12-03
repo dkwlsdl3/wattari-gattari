@@ -678,6 +678,10 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
         const saved = sentAttachments.create({ id, instruction, attachments: files }, selected, history.messages);
         json(response, 201, { id: saved.id }); return;
       }
+      if (request.method === "POST" && url.pathname === "/api/message-file") {
+        const filename = await saveAttachment(request, response, attachmentRoot, "message.txt");
+        json(response, 201, { path: filename }); return;
+      }
       const attachmentMatch = /^\/api\/sessions\/([^/]+)\/attachments$/.exec(url.pathname);
       if (request.method === "POST" && attachmentMatch) {
         const id = decodeURIComponent(attachmentMatch[1]);

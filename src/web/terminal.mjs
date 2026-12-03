@@ -116,9 +116,12 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
           const paste = composingPaste;
           if (!paste && !acceptsNativeInput()) return;
           lastInput = lastInput.then(async () => {
-            for (let start = 0; start < data.length; start += 8192) {
+            for (let start = 0; start < data.length;) {
               if (!paste && !acceptsNativeInput()) return;
-              await input(data.slice(start, start + 8192), undefined, ws);
+              let end = Math.min(start + 8192, data.length);
+              if (data.codePointAt(end - 1) > 0xffff) end--;
+              await input(data.slice(start, end), undefined, ws);
+              start = end;
             }
           });
           void lastInput.catch(error => { if (current === generation) notify(error.message); });

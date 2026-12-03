@@ -16,9 +16,10 @@ function browserStorage(initial = []) {
 test("drafts survive page reload and remain isolated by work step and native recipient", () => {
   const api = browserStorage();
   const first = new DraftStore(api);
-  first.set("flow:edit:claude:A", "A에게 보낼 내용"); first.set("flow:edit:codex:B", "B에게 보낼 내용");
+  const longDraft = "A에게 보낼 내용 🙂\n".repeat(1800) + "끝";
+  first.set("flow:edit:claude:A", longDraft); first.set("flow:edit:codex:B", "B에게 보낼 내용");
   const reloaded = new DraftStore(api);
-  assert.equal(reloaded.get("flow:edit:claude:A"), "A에게 보낼 내용"); assert.equal(reloaded.get("flow:edit:codex:B"), "B에게 보낼 내용");
+  assert.equal(reloaded.get("flow:edit:claude:A"), longDraft); assert.equal(reloaded.get("flow:edit:codex:B"), "B에게 보낼 내용");
   assert.equal(reloaded.get("flow:verify:claude:A"), undefined);
   reloaded.delete("flow:edit:claude:A"); assert.equal(new DraftStore(api).get("flow:edit:claude:A"), undefined);
 });

@@ -27,6 +27,7 @@ function notifyDesktop(type, detail) {
 const nativeStates = { "needs-input": "입력 대기", error: "오류", working: "작업 중", idle: "대기 중", done: "완료", unavailable: "연결 불가" };
 const sessionViewKey = "waga:session-view";
 const seenAttentionKey = "waga:seen-attention";
+const inlineMessageLimit = 16_000;
 let sessions = [], refreshing = false, ready = false;
 let remoteHosts = [], hostView = "", refreshingHosts = false;
 let createOperationId = "";
@@ -361,14 +362,13 @@ function attachmentMessage(text, files) {
 function renderAttachment() {
   const key = recipientKey(), input = $("#message"), status = $("#attachment-status");
   const text = attachmentMessage(input.value, composerFiles);
-  const tooLong = text.length > input.maxLength;
   $("#attach").disabled = !localSession() || sending || Boolean(uploading);
-  $("#send").disabled = !localSession() || sending || uploading === key || !text || tooLong;
+  $("#send").disabled = !localSession() || sending || uploading === key || !text;
   for (const button of $("#draft-attachments").querySelectorAll("button")) {
     button.disabled = sending || (Boolean(uploading) && button.classList.contains("attachment-thumbnail"));
   }
-  status.textContent = uploading === key ? "파일 저장 중…" : tooLong ? "첨부를 포함한 메시지가 16,000자를 넘습니다."
-    : attachmentFeedback?.key === key ? attachmentFeedback.message : "";
+  status.textContent = uploading === key ? "파일 저장 중…" : attachmentFeedback?.key === key ? attachmentFeedback.message
+    : text.length > inlineMessageLimit ? "긴 입력은 TXT 파일에 저장해 전송합니다." : "";
   status.hidden = !status.textContent;
 }
 function renderAttachmentList() {
@@ -479,7 +479,6 @@ function quoteArtifact(artifact, content) {
   const excerpt = content && selection && content.contains(selection.anchorNode) && content.contains(selection.focusNode) ? selection.toString() : "";
   const reference = `[원문 ${artifact.messageId}] ${artifact.title}\n${excerpt || content.textContent}`;
   const text = [draft.value, reference].filter(Boolean).join("\n\n");
-  if (text.length > draft.maxLength) { notice("초안에 넣을 범위를 줄여 주세요."); return; }
   draft.value = text;
   draft.dispatchEvent(new Event("input"));
   draft.focus({ preventScroll: true });
@@ -1021,13 +1020,22 @@ function editAttachment(file, target) {
     if (key === recipientKey()) { renderAttachmentList(); renderAttachment(); }
   });
 }
-async function uploadAttachment(file, id) {
-  const response = await fetch(`/api/sessions/${encodeURIComponent(id)}/attachments?${new URLSearchParams({ name: file.name })}`, {
-    method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
+async function uploadFile(route, content) {
+  const response = await fetch(route, {
+    method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: content,
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error?.message ?? "파일을 저장하지 못했습니다.");
+  return result;
+}
+async function uploadAttachment(file, id) {
+  const result = await uploadFile(`/api/sessions/${encodeURIComponent(id)}/attachments?${new URLSearchParams({ name: file.name })}`, file);
   return { name: file.name, path: result.path, preview: result.preview };
+}
+async function prepareMessage(message) {
+  if (message.length <= inlineMessageLimit) return message;
+  const { path } = await uploadFile("/api/message-file", new Blob([message]));
+  return `아래 TXT 파일의 전체 내용을 제가 보낸 메시지로 읽어 주세요.\n${path}`;
 }
 async function saveAttachments(files, target) {
   if (!files.length || !target || uploading || sending) return;
@@ -1121,11 +1129,13 @@ $("#query-form").addEventListener("submit", async event => {
   const id = localSession().id;
   sending = true; renderDetail();
   try {
-    await controls.sendText(message, attachments.length ? async () => {
+    await controls.sendText(message, attachments.length || message.length > inlineMessageLimit ? async () => {
+      const deliveryText = await prepareMessage(message);
+      if (!attachments.length) return { deliveryText };
       const registration = await api(`sessions/${encodeURIComponent(id)}/sent-attachments`, {
-        id: crypto.randomUUID(), instruction: message, attachments,
+        id: crypto.randomUUID(), instruction: deliveryText, attachments,
       });
-      return { attachmentId: registration.id, deliveryText: registration.deliveryText };
+      return { attachmentId: registration.id, deliveryText: registration.deliveryText ?? deliveryText };
     } : undefined);
     const sent = new Set(files.map(file => file.path));
     if (sent.size) drafts.setFiles(recipient, drafts.getFiles(recipient).filter(file => !sent.has(file.path)));
@@ -1163,10 +1173,10 @@ $("#create-form").addEventListener("submit", async event => {
   event.preventDefault(); if (createOperationId) return; const originKey = activeKey();
   const input = { provider: createProviders.querySelector("input:checked").value, workspace: $("#create-workspace").value, message: $("#create-message").value };
   notice(); setCreateBusy(true);
-  $("#create-error").textContent = "";
+  $("#create-error").textContent = input.message.length > inlineMessageLimit ? "긴 입력을 TXT 파일에 저장하는 중…" : "";
   try {
     const operationId = crypto.randomUUID();
-    await api("create", { ...input, operationId });
+    await api("create", { ...input, message: await prepareMessage(input.message), operationId });
     createOperationId = operationId;
     operations.set(originKey, { operationId, kind: "create", state: "starting" });
     $("#create-error").textContent = "세션 생성 중…"; await refresh();
