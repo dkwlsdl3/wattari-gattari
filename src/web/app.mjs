@@ -4,7 +4,7 @@ import { DraftStore } from "./drafts.mjs";
 import { conversationItems, mergeMessages } from "./conversation.mjs";
 import { initHistoryStream, mergeLatestHistory } from "./history-stream.mjs";
 import { initConversationSearch, revealSearchHit } from "./conversation-search.mjs";
-import { formatCommand, formatFileSource, formatMarkdown, formatToolOutput } from "./format.mjs";
+import { formatCommand, formatFileSource, formatMarkdown, formatToolOutput, pngPreviewLinks } from "./format.mjs";
 import { initSettings } from "./settings.mjs";
 import { initImageEditor } from "./image-editor.mjs";
 import { api } from "./api.mjs";
@@ -386,12 +386,32 @@ function renderAttachmentList() {
   }));
   list.hidden = !(files.length || pending.length);
 }
-function thumbnail(file) {
+function thumbnail(file, loading = "eager") {
   const image = el("img");
+  image.loading = loading;
   image.src = file.preview;
   image.alt = file.name;
   image.draggable = false;
   return image;
+}
+function renderMessagePreviews(message, links) {
+  message.parentElement.querySelector(":scope > .message-previews")?.remove();
+  if (!links.length) return;
+  const previews = el("div", undefined, "message-previews");
+  for (const { path, href } of links) {
+    const link = el("a"), name = path.slice(path.lastIndexOf("/") + 1);
+    link.href = href;
+    link.title = path;
+    link.dataset.filePreview = "";
+    link.setAttribute("aria-haspopup", "dialog");
+    const image = thumbnail({ name, preview: href }, "lazy");
+    image.addEventListener("error", () => {
+      if (link.isConnected) updateConversationEnd(() => link.remove());
+    }, { once: true });
+    link.append(image);
+    previews.append(link);
+  }
+  message.before(previews);
 }
 function renderDetail() {
   controls.sync(directSessionId);
@@ -505,7 +525,8 @@ function renderConversation() {
   previewIdentity = identity; previewKey = key;
   if (changed) transcript.replaceChildren();
   const existing = new Map([...transcript.children].map(node => [node.dataset.messageId, node]));
-  const formatAssistant = text => formatMarkdown(text, selected?.hostId ? undefined : selected?.id);
+  const fileSessionId = selected?.hostId ? undefined : selected?.id;
+  const formatAssistant = text => formatMarkdown(text, fileSessionId);
   const ordered = [];
   if (history?.nextCursor) {
     const older = existing.get("older") || el("button", undefined, "older-messages");
@@ -559,7 +580,10 @@ function renderConversation() {
     } else {
       const message = bubble.querySelector(".message-copy");
       if (item.role === "assistant") renderFormatted(message, item.text, formatAssistant);
-      else if (message.textContent !== item.text) message.textContent = item.text;
+      else if (message.textContent !== item.text) {
+        message.textContent = item.text;
+        if (item.role === "user") renderMessagePreviews(message, pngPreviewLinks(item.text, fileSessionId));
+      }
       const label = bubble.querySelector(":scope > small");
       const caption = `${item.label}${validTime ? ` · ${timestamp.toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hour12: false })}` : ""}`;
       if (label.textContent !== caption) label.textContent = caption;
@@ -868,8 +892,9 @@ $("#transcript").addEventListener("click", async event => {
   const link = event.target.closest("a[data-file-preview]");
   if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
+  const name = link.querySelector("img")?.alt ?? link.textContent.trim();
   $("#file-preview-heading").textContent = "파일 미리보기";
-  $("#preview-file-name").textContent = link.textContent.trim();
+  $("#preview-file-name").textContent = name;
   previewImage.hidden = true;
   previewText.hidden = true;
   previewJsonFormat.hidden = true;
@@ -884,7 +909,7 @@ $("#transcript").addEventListener("click", async event => {
     if (controller.signal.aborted) return;
     if (file.type.startsWith("image/")) {
       $("#file-preview-heading").textContent = "이미지 미리보기";
-      previewImage.alt = link.textContent.trim();
+      previewImage.alt = name;
       previewImageURL = URL.createObjectURL(file);
       previewImage.src = previewImageURL;
       return;

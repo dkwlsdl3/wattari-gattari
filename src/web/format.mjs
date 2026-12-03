@@ -22,6 +22,9 @@ function localFileLink(value) {
     return { path: decodeURIComponent(reference.file), line: reference.line };
   } catch { return null; }
 }
+function filePreviewHref(path, session) {
+  return `/api/file-preview?${new URLSearchParams({ path, session })}`;
+}
 markdown.validateLink = value => {
   const url = URL.parse(value);
   return url?.protocol === "https:" || url?.protocol === "http:" || Boolean(localFileLink(value));
@@ -35,8 +38,7 @@ markdown.renderer.rules.link_open = (tokens, index, options, { sessionId }, rend
       token.attrs = token.attrs.filter(([name]) => name !== "href");
       return renderer.renderToken(tokens, index, options);
     }
-    const params = new URLSearchParams({ path: file.path, session: sessionId });
-    token.attrSet("href", `/api/file-preview?${params}`);
+    token.attrSet("href", filePreviewHref(file.path, sessionId));
     token.attrSet("data-file-preview", "");
     if (file.line) token.attrSet("data-preview-line", file.line);
     token.attrSet("aria-haspopup", "dialog");
@@ -48,6 +50,33 @@ markdown.renderer.rules.link_open = (tokens, index, options, { sessionId }, rend
 
 export function formatMarkdown(text, sessionId) {
   return markdown.render(text, { sessionId });
+}
+
+// Plain paths in prompts have no Markdown link token. A path with spaces can
+// occupy a whole line or be enclosed in backticks or a Markdown link.
+const barePngPath = /(?:^|[\s<"'([])(\/[^\s<>"'()[\]]+\.png)(?=$|[\s<>"'()[\]]|[,.;!?](?=$|\s))/giu;
+
+export function pngPreviewLinks(text, sessionId) {
+  if (!sessionId || !text.toLowerCase().includes(".png")) return [];
+  const paths = new Set();
+  const add = value => {
+    const file = localFileLink(value);
+    if (file?.path.toLowerCase().endsWith(".png")) paths.add(file.path);
+  };
+  for (const block of markdown.parse(text, {})) {
+    for (const token of block.children ?? []) {
+      if (token.type === "link_open") add(token.attrGet("href"));
+      else if (token.type === "image") add(token.attrGet("src"));
+      else if (token.type === "code_inline") add(token.content);
+      else if (token.type === "text") {
+        const value = token.content.trim();
+        const matches = [...value.matchAll(barePngPath)];
+        if (matches.length) for (const [, path] of matches) add(path);
+        else add(value);
+      }
+    }
+  }
+  return Array.from(paths, path => ({ path, href: filePreviewHref(path, sessionId) }));
 }
 
 export function formatCommand(text) {

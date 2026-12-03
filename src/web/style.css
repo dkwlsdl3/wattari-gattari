@@ -97,6 +97,10 @@ main:has(#review-panel:not([hidden])){grid-template-columns:minmax(245px,1fr) mi
 .bubble{margin:0 0 23px;font-size:var(--chat-size,15px);letter-spacing:var(--chat-letter-spacing,0px);line-height:1.75;overflow-wrap:anywhere;max-width:100%}
 .bubble>small{display:block;font-size:11px;color:var(--muted);margin-bottom:8px}.bubble p{white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
 .bubble.user{color:var(--text);background:color-mix(in srgb,var(--accent) 10%,var(--bg));border:1px solid var(--line);border-radius:14px 14px 3px 14px;padding:14px 18px;margin-left:auto;max-width:88%}
+.message-previews{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.message-previews:empty{display:none}
+.message-previews a{display:block;background:var(--bg);border:1px solid var(--line);border-radius:8px}
+.message-previews a:hover{border-color:var(--accent)}
 .bubble.assistant{padding:8px 0}.conversation-day{display:flex;align-items:center;gap:16px;color:var(--muted);font-size:11px;margin:12px 0 26px;white-space:nowrap}
 .conversation-day:before,.conversation-day:after{content:"";height:1px;background:var(--line);flex:1}.conversation-empty{color:var(--muted);font-size:13px;padding:8vh 12px;text-align:center}
 .message-copy p{white-space:normal}
@@ -141,7 +145,7 @@ main:has(#review-panel:not([hidden])){grid-template-columns:minmax(245px,1fr) mi
 #draft-attachments span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #draft-attachments button{flex-shrink:0;padding:0 4px;color:var(--muted);background:transparent;border-color:transparent}
 #draft-attachments .image-attachment{position:relative;align-self:flex-start;padding:0;border-radius:8px;background:var(--bg);box-shadow:0 3px 10px #0003}
-.image-attachment img{display:block;width:100px;height:58px;object-fit:contain;border-radius:7px}
+.image-attachment img,.message-previews img{display:block;width:100px;height:58px;object-fit:contain;border-radius:7px}
 #draft-attachments .attachment-thumbnail{display:block;padding:0;border:0;border-radius:7px}
 #draft-attachments .attachment-thumbnail:focus-visible{outline-offset:-2px}
 #draft-attachments .attachment-thumbnail:hover{box-shadow:0 0 0 1px var(--accent)}
