@@ -148,6 +148,7 @@ export class CodexProvider {
   #eventLog;
   #loadedIds = null;
   #autoStartDaemon;
+  #turnDurations = new Map();
 
   constructor({ run = defaultRun, clientFactory, wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)), now = Date.now, daemonCacheMs = 30_000, usageCacheMs = USAGE_CACHE_MS, usageTimeoutMs = 1_000, eventLog = new EventLog(), autoStartDaemon = true } = {}) {
     this.#run = run;
@@ -251,8 +252,37 @@ export class CodexProvider {
         const row = codexConversationItem(entry, `${cursor ?? "latest"}:${index}`, activities);
         return row ? [row] : [];
       }).reverse();
+      if (activities) await this.#includeTurnDurations(client, session.nativeId, messages, boundedSignal);
       return { messages, nextCursor: page.nextCursor ?? null };
     } finally { await client.close(); }
+  }
+
+  async #includeTurnDurations(client, threadId, messages, signal) {
+    const cacheKey = turnId => `${threadId}:${turnId}`;
+    const missing = new Set(messages.map(row => row.turnId).filter(turnId => turnId && !this.#turnDurations.has(cacheKey(turnId))));
+    if (missing.size) {
+      const timingSignal = AbortSignal.any([signal, AbortSignal.timeout(1_000)]);
+      try {
+        const read = (method, params) => client.request(method, params, { signal: timingSignal });
+        for await (const turns of pages(read, "thread/turns/list", { threadId, limit: 100, sortDirection: "desc", itemsView: "notLoaded" })) {
+          for (const turn of turns) {
+            missing.delete(turn.id);
+            const key = cacheKey(turn.id);
+            if (Number.isFinite(turn.durationMs) && turn.durationMs >= 0) {
+              this.#turnDurations.set(key, turn.durationMs);
+            } else if (Number.isFinite(turn.completedAt) && !this.#turnDurations.has(key)) this.#turnDurations.set(key, null);
+          }
+          if (!missing.size) break;
+        }
+      } catch {
+        // Turn timing is supplemental. A daemon without this endpoint can still serve messages.
+      }
+    }
+    for (const row of messages) {
+      const duration = this.#turnDurations.get(cacheKey(row.turnId));
+      if (Number.isFinite(duration)) row.turnDurationMs = duration;
+    }
+    while (this.#turnDurations.size > 1000) this.#turnDurations.delete(this.#turnDurations.keys().next().value);
   }
 
   async execution(session, { cursor, signal } = {}) {

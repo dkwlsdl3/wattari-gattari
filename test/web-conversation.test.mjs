@@ -45,6 +45,17 @@ test("native history keeps repeated turns and merges only the matching completed
   assert.deepEqual(items.map(row => row.text), history.map(row => row.text));
 });
 
+test("Codex elapsed time appears once after the last loaded item in its turn", () => {
+  const items = conversationItems({ history: [
+    { id: "u1", turnId: "t1", role: "user", text: "질문", turnDurationMs: 526_841 },
+    { id: "a1", turnId: "t1", role: "assistant", text: "답변", turnDurationMs: 526_841 },
+    { id: "tool", turnId: "t1", role: "activity", tool: "도구", text: "결과" },
+    { id: "u2", turnId: "t2", role: "user", text: "다음 질문" },
+  ] });
+  assert.deepEqual(items.map(row => row.id), ["u1", "a1", "tool", "duration:t1", "u2"]);
+  assert.equal(items[3].durationMs, 526_841);
+});
+
 test("inline hook choices start on separate lines while diagnosis markers and existing breaks stay in place", () => {
   const inline = "판정 — ⑩ 결과를 확인하세요. ① 원문 읽기 ② 검사 실행 ③ 결과 기록\n기존 줄바꿈";
   const standalone = "참고로 ① 항목만 인용했습니다.\n① 이전 항목\n② 다음 항목";

@@ -797,6 +797,26 @@ test("Codex conversation pages preserve complete text, repeated messages, and na
   assert.equal(older.nextCursor, null);
 });
 
+test("Codex conversation reads native turn timing across older pages", async () => {
+  const { provider, calls } = harness((method, params) => {
+    if (method === "thread/items/list") return {
+      data: [{ turnId: "older-turn", item: { id: "answer", type: "agentMessage", text: "이전 답변" } }],
+      nextCursor: "native-items-cursor",
+    };
+    assert.equal(method, "thread/turns/list");
+    assert.equal(params.itemsView, "notLoaded");
+    return params.cursor ? { data: [{ id: "older-turn", durationMs: 526_841, completedAt: 1796266338 }] }
+      : { data: [{ id: "active-turn", durationMs: null, completedAt: null }], nextCursor: "native-turn-cursor" };
+  });
+  const session = { nativeId: "proof" };
+  const page = await provider.history(session, { activities: true });
+  assert.equal(page.messages[0].turnDurationMs, 526_841);
+  assert.equal(page.nextCursor, "native-items-cursor");
+  const cached = await provider.history(session, { activities: true });
+  assert.equal(cached.messages[0].turnDurationMs, 526_841);
+  assert.equal(calls.filter(([method]) => method === "thread/turns/list").length, 2);
+});
+
 test('Codex native execution pages preserve real tool entries, read cursors and never start or resume',async()=>{
  const page=JSON.parse(fs.readFileSync(new URL('./fixtures/native-executions/codex.json',import.meta.url)));
  const {provider,calls}=harness((method,params)=>{assert.equal(method,'thread/items/list');assert.equal(params.cursor,'older');return {data:page.records.toReversed(),nextCursor:null};});

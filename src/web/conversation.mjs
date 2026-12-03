@@ -41,10 +41,20 @@ export function conversationItems({ history, preview, records = [], inputs = new
   const items = [];
   const tracked = [...exchanges.values()];
   if (history) {
+    const lastTurnItem = new Map(), turnDurations = new Map();
+    for (const row of history) {
+      if (!row.turnId) continue;
+      lastTurnItem.set(row.turnId, row);
+      if (Number.isFinite(row.turnDurationMs)) turnDurations.set(row.turnId, row.turnDurationMs);
+    }
     for (const row of history) {
       const label = row.role === "activity" ? row.tool || "도구 실행" : { user: "나", hook: "훅 메시지" }[row.role] ?? "응답";
       const text = row.role === "assistant" ? readableReply(row.text) : row.text || label;
       items.push({ ...row, label, text: row.role === "hook" ? formatHookText(text) : text });
+      if (lastTurnItem.get(row.turnId) === row && turnDurations.has(row.turnId)) {
+        items.push({ id: `duration:${row.turnId}`, role: "activity", kind: "session-event",
+          text: "작업 소요 시간", durationMs: turnDurations.get(row.turnId) });
+      }
     }
     for (const record of tracked) {
       const represented = (role, text) => history.some(row => row.role === role && (record.turnId ? row.turnId === record.turnId : row.text.trim() === text.trim()));
