@@ -37,7 +37,7 @@
 #desktop{position:relative;display:block;flex:1;min-height:0;overflow:hidden;isolation:isolate}
 #desktop-empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;background:radial-gradient(ellipse at center,#080c1875 0%,transparent 48%)}
 #desktop-empty h1{font-size:clamp(25px,4vw,46px);letter-spacing:-.045em;font-weight:580;text-shadow:0 3px 20px #000}
-#wallpaper-credit{flex:none;margin:0 11px 6px;color:#e8edf9;background:#090d17d9;border-radius:4px;padding:2px 5px;font-size:11px;white-space:nowrap}
+#wallpaper-credit{flex:none;margin:0 11px 6px;color:#e8edf9;text-shadow:0 1px 4px #000;font-size:11px;white-space:nowrap}
 .desktop-window{flex-direction:column;min-width:0;min-height:0;border-radius:12px;border:1px solid #afc0f069;background:#171c2b;box-shadow:0 21px 80px #0009;overflow:hidden}
 .desktop-window:not([hidden]){display:flex}
 .desktop-window[data-wm-focused]{border-color:#b9ccff;box-shadow:0 25px 88px #000c}
