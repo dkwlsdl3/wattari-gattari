@@ -77,20 +77,33 @@ export function conversationSearch(now = Date.now) {
         try {
           const page = await source.read({ cursor: state.cursor, signal: stop.signal });
           if (stop.signal.aborted) break;
+          const rows = page.messages.filter(searchable);
+          const files = await source.matchMessageFiles?.(rows);
+          if (stop.signal.aborted) break;
           let overlap = false;
+          const save = (row, text) => {
+            if (state.refresh && !overlap) overlap = Boolean(index.position.get(state.key, row.id));
+            const date = typeof row.timestamp === "number" ? row.timestamp : Date.parse(row.timestamp);
+            index.save.run(state.key, row.id, row.role, Number.isFinite(date) ? date : 0, state.cursor, text);
+          };
           index.db.exec("BEGIN");
           try {
-            for (const row of page.messages.filter(searchable)) {
-              if (state.refresh && !overlap) overlap = Boolean(index.position.get(state.key, row.id));
-              const date = typeof row.timestamp === "number" ? row.timestamp : Date.parse(row.timestamp);
-              index.save.run(state.key, row.id, row.role, Number.isFinite(date) ? date : 0,
-                state.cursor, row.role === "assistant" ? readableReply(row.text) : row.text);
+            for (const row of rows) {
+              if (!files?.has(row.id)) save(row, row.role === "assistant" ? readableReply(row.text) : row.text);
             }
             index.db.exec("COMMIT");
           } catch (error) {
             index.db.exec("ROLLBACK");
             throw error;
           }
+          for (const row of rows) {
+            const file = files?.get(row.id);
+            if (!file) continue;
+            const text = await source.readMessageFile(file);
+            if (stop.signal.aborted) break;
+            save(row, text ? `${row.text}\n${text}` : row.text);
+          }
+          if (stop.signal.aborted) break;
           state.skipped ||= Boolean(page.skipped);
           if ((state.refresh && overlap) || !page.nextCursor) {
             state.pending = false;

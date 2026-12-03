@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DraftStore } from "../src/web/drafts.mjs";
+import { DraftStore, ServerDraftStore } from "../src/web/drafts.mjs";
 
 function browserStorage(initial = []) {
   const values = new Map(initial);
@@ -12,6 +12,27 @@ function browserStorage(initial = []) {
     removeItem: key => values.delete(key),
   };
 }
+
+test("a late server restore preserves a draft already being edited and saves against the loaded revision", async () => {
+  const loading = Promise.withResolvers();
+  const writes = [];
+  const drafts = new ServerDraftStore({
+    read: () => loading.promise,
+    write: async (id, revision, text) => {
+      writes.push({ id, revision, text });
+      return { revision: "saved-revision" };
+    },
+    changed() {},
+  });
+  drafts.load("codex:A", "");
+  drafts.set("codex:A", "입력 중인 초안");
+  loading.resolve({ revision: "loaded-revision", text: "서버의 이전 초안" });
+  await loading.promise;
+  await drafts.flush("codex:A");
+  assert.equal(drafts.get("codex:A"), "입력 중인 초안");
+  assert.deepEqual(writes, [{ id: "codex:A", revision: "loaded-revision", text: "입력 중인 초안" }]);
+  assert.equal(drafts.hasUnsaved(), false);
+});
 
 test("drafts survive page reload and remain isolated by work step and native recipient", () => {
   const api = browserStorage();

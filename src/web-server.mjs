@@ -7,6 +7,7 @@ import { NativeExecutionCollector, nativeExecution, nativeSpanIdentity } from ".
 import http from "node:http";
 import { constants as fsFlags } from "node:fs";
 import fs from "node:fs/promises";
+import { isUtf8 } from "node:buffer";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { launchWorkflow, workflowRunning } from "./workflow-launch.mjs";
@@ -25,6 +26,7 @@ import { conversationSearch } from "./conversation-search.mjs";
 import { claudeConversationRecord, codexConversationItem, isCodexAnswerPhase } from "./session-history.mjs";
 import { previewText } from "./session-preview.mjs";
 import { WagaSettingsStore } from "./waga-settings.mjs";
+import { WebDraftStore } from "./web-draft-store.mjs";
 import { WebAppearanceStore } from "./web-appearance-store.mjs";
 import { spanChanges } from "./web/executions.mjs";
 import { GlobalDock } from "./global-dock.mjs";
@@ -90,6 +92,9 @@ async function body(request, limit = 64 * 1024) {
 
 const ATTACHMENT_LIMIT = 20 * 1024 * 1024;
 const TEXT_PREVIEW_LIMIT = 512 * 1024;
+const messageFileName = "message.txt";
+const messageFileIntro = "아래 TXT 파일의 전체 내용을 제가 보낸 메시지로 읽어 주세요.";
+const messageFilePrompt = file => `${messageFileIntro}\n${file}`;
 const imageTypes = new Map([
   [".png", "image/png"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".webp", "image/webp"],
 ]);
@@ -210,14 +215,11 @@ async function trackedTextFile(filename, session) {
   }
 }
 
-async function saveAttachment(request, response, directory, name) {
-  if (!name || name === "." || name === ".." || /[\\/\p{Cc}]/u.test(name) || Buffer.byteLength(name) > 255) {
-    throw fail(400, "올바른 파일 이름이 필요합니다.");
-  }
+async function readUpload(request, response, label = "첨부 파일") {
   if (request.headers["content-type"] !== "application/octet-stream") throw fail(415, "파일 바이트가 필요합니다.");
   const tooLarge = () => {
     response.setHeader("Connection", "close");
-    return fail(413, "첨부 파일은 20 MiB까지 저장할 수 있습니다.");
+    return fail(413, `${label}은 20 MiB까지 저장할 수 있습니다.`);
   };
   if (Number(request.headers["content-length"]) > ATTACHMENT_LIMIT) throw tooLarge();
 
@@ -230,12 +232,19 @@ async function saveAttachment(request, response, directory, name) {
     pieces.push(piece);
   }
   if (!request.complete || response.destroyed) throw fail(400, "파일 전송이 중단됐습니다.");
+  return Buffer.concat(pieces, size);
+}
 
+async function saveAttachment(request, response, directory, name) {
+  if (!name || name === "." || name === ".." || /[\\/\p{Cc}]/u.test(name) || Buffer.byteLength(name) > 255) {
+    throw fail(400, "올바른 파일 이름이 필요합니다.");
+  }
+  const data = await readUpload(request, response);
   await fs.mkdir(directory, { recursive: true, mode: 0o700 });
   const upload = await fs.mkdtemp(path.join(directory, "upload-"));
   const filename = path.join(upload, name);
   try {
-    await fs.writeFile(filename, Buffer.concat(pieces, size), { flag: "wx", mode: 0o600 });
+    await fs.writeFile(filename, data, { flag: "wx", mode: 0o600 });
     if (response.destroyed) throw fail(400, "파일 전송이 중단됐습니다.");
     return filename;
   } catch (error) {
@@ -259,6 +268,36 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
   attachmentsDirectory = path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state"), "wattari-gattari", "attachments") } = {}) {
   if (!bridge) throw new TypeError("A session bridge is required");
   const attachmentRoot = path.resolve(attachmentsDirectory);
+  const webDrafts = new WebDraftStore(path.join(path.dirname(attachmentRoot), "web-drafts"));
+  let promptFiles;
+  async function matchMessageFiles(rows) {
+    const prompts = rows.filter(row => row.role === "user" && row.text.startsWith(messageFileIntro));
+    if (!prompts.length) return;
+    let info;
+    try { info = await fs.stat(attachmentRoot); }
+    catch (error) { if (error.code === "ENOENT") return; throw error; }
+    if (!promptFiles || promptFiles.ino !== info.ino || promptFiles.mtime !== info.mtimeMs) {
+      const paths = new Map();
+      for (const entry of await fs.readdir(attachmentRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !uploadId.test(entry.name)) continue;
+        const file = path.join(attachmentRoot, entry.name, messageFileName);
+        paths.set(messageFilePrompt(file), file);
+      }
+      promptFiles = { ino: info.ino, mtime: info.mtimeMs, paths };
+    }
+    // Compare with the complete prompt emitted for a Waga upload. Transcript text never chooses a path.
+    const matched = new Map();
+    for (const { id, text } of prompts) {
+      const prompt = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+      const file = promptFiles.paths.get(prompt);
+      if (file) matched.set(id, file);
+    }
+    return matched;
+  }
+  async function readMessageFile(file) {
+    try { return (await readPreviewFile(file, { canonical: true, limit: ATTACHMENT_LIMIT })).toString("utf8"); }
+    catch (error) { if (error.status === 404) return ""; throw error; }
+  }
   // Match native user messages by fingerprint and explicit upload metadata.
   const sentAttachments = new WorkStore(path.join(attachmentRoot, "sent"), { attachmentsOnly: true });
   async function validateAttachments(files) {
@@ -338,7 +377,8 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
     let unavailableHosts = 0;
     if (all || !sessionId?.includes("/")) {
       for (const row of (await discover()).sessions) {
-        if (all || row.id === sessionId) sources.push({ ...row, read: options => bridge.history(row, { ...options, activities: true }) });
+        if (all || row.id === sessionId) sources.push({ ...row, read: options => bridge.history(row, { ...options, activities: true }),
+          matchMessageFiles, readMessageFile });
       }
     }
     if (all || sessionId?.includes("/")) {
@@ -684,6 +724,17 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
         }));
         json(response, 200, { sessions: webSessions(sessions), warnings, cwd, usage }); return;
       }
+      const draftMatch = /^\/api\/sessions\/([^/]+)\/draft$/.exec(url.pathname);
+      if (draftMatch && ["GET", "POST"].includes(request.method)) {
+        const id = decodeURIComponent(draftMatch[1]);
+        if (!(await discover()).sessions.some(row => row.id === id)) throw fail(404, "세션을 찾을 수 없습니다.");
+        if (request.method === "GET") { json(response, 200, webDrafts.read(id)); return; }
+        const revision = request.headers["x-waga-draft-revision"];
+        if (revision !== "new" && !/^[a-f0-9]{64}$/.test(revision ?? "")) throw fail(400, "초안을 다시 조회해 주세요.");
+        const data = await readUpload(request, response, "초안");
+        if (!isUtf8(data)) throw fail(400, "초안은 UTF-8 텍스트여야 합니다.");
+        json(response, 200, webDrafts.save(id, revision, data)); return;
+      }
       const sentMatch = /^\/api\/sessions\/([^/]+)\/sent-attachments$/.exec(url.pathname);
       if (request.method === "POST" && sentMatch) {
         const selected = (await discover()).sessions.find(row => row.id === decodeURIComponent(sentMatch[1]));
@@ -696,8 +747,9 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
         json(response, 201, { id: saved.id }); return;
       }
       if (request.method === "POST" && url.pathname === "/api/message-file") {
-        const filename = await saveAttachment(request, response, attachmentRoot, "message.txt");
-        json(response, 201, { path: filename }); return;
+        const filename = await saveAttachment(request, response, attachmentRoot, messageFileName);
+        promptFiles = undefined;
+        json(response, 201, { path: filename, deliveryText: messageFilePrompt(filename) }); return;
       }
       const attachmentMatch = /^\/api\/sessions\/([^/]+)\/attachments$/.exec(url.pathname);
       if (request.method === "POST" && attachmentMatch) {

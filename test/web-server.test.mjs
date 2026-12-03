@@ -101,6 +101,68 @@ test("conversation search publishes partial results and locates older messages o
   assert.deepEqual((await (await f.get(locate(`${remote.id}/${id}`))).json()).messages, [remoteRow]);
 });
 
+test("search finds a sent TXT body and locates the native user message", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "waga-web-message-file-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const messages = [];
+  const f = await fixture(t, { history: async () => ({ messages, nextCursor: null }) }, {
+    attachmentsDirectory: path.join(root, "attachments"),
+    readHosts: () => ({ local: { id: "local", name: "Local PC" }, hosts: [] }),
+  });
+  const marker = "원문검색고유표식";
+  const body = "긴 원문\n".repeat(3500) + marker;
+  const upload = await fetch(f.web.origin + "/api/message-file", {
+    method: "POST", headers: { Cookie: f.cookie, Origin: f.web.origin, "Content-Type": "application/octet-stream" }, body,
+  });
+  assert.equal(upload.status, 201);
+  const { path: filename, deliveryText } = await upload.json();
+  assert.equal(await fs.readFile(filename, "utf8"), body);
+  const row = { id: "sent-txt", role: "user", text: deliveryText };
+  const mentioned = { id: "mentioned-txt", role: "user", text: `이전에 받은 파일 경로는 ${filename}입니다.` };
+  messages.push(row, mentioned);
+  for (const scope of ["current", "all"]) {
+    const route = `/api/conversation-search?${new URLSearchParams({ q: marker, scope, sessionId: id })}`;
+    const timeout = AbortSignal.timeout(2_000);
+    let page;
+    do {
+      timeout.throwIfAborted();
+      const response = await f.get(route);
+      assert.equal(response.status, 200);
+      page = await response.json();
+    } while (page.pending);
+    assert.deepEqual(page.results.map(result => [result.sessionId, result.id]), [[id, row.id]]);
+  }
+  const locate = `/api/conversation-search/locate?${new URLSearchParams({ sessionId: id, messageId: row.id })}`;
+  assert.deepEqual((await (await f.get(locate)).json()).messages, [row, mentioned]);
+});
+
+test("server drafts survive a different web origin and reject a stale save", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "waga-web-drafts-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const options = { attachmentsDirectory: path.join(root, "attachments") };
+  const first = await fixture(t, {}, options), second = await fixture(t, {}, options);
+  const route = `/api/sessions/${encodeURIComponent(id)}/draft`;
+  const save = (f, revision, body) => fetch(f.web.origin + route, {
+    method: "POST", headers: { Cookie: f.cookie, Origin: f.web.origin, "Content-Type": "application/octet-stream",
+      "X-Waga-Draft-Revision": revision }, body,
+  });
+  assert.equal((await first.request(route)).status, 401);
+  assert.deepEqual(await (await first.get(route)).json(), { revision: "new", text: "" });
+  const long = "a".repeat(6_000_000) + "끝";
+  const saved = await save(first, "new", long);
+  assert.equal(saved.status, 200);
+  const { revision } = await saved.json();
+  const restored = await (await second.get(route)).json();
+  assert.equal(restored.revision, revision);
+  assert.ok(restored.text === long);
+  assert.equal((await save(second, "new", "이전 창의 초안")).status, 409);
+  assert.equal((await save(second, revision, "")).status, 200);
+  const cleared = await (await first.get(route)).json();
+  assert.equal(cleared.text, "");
+  assert.notEqual(cleared.revision, "new");
+  assert.equal((await save(first, revision, long)).status, 409);
+});
+
 test("attachment and registered raster previews return exact bytes through authenticated paths", async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "waga-web-attachment-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));

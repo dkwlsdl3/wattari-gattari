@@ -1,6 +1,6 @@
 import Sortable from "/sortable.mjs";
 import { initTerminal } from "./terminal.mjs";
-import { DraftStore } from "./drafts.mjs";
+import { DraftStore, ServerDraftStore } from "./drafts.mjs";
 import { conversationItems, mergeMessages } from "./conversation.mjs";
 import { initHistoryStream, mergeLatestHistory } from "./history-stream.mjs";
 import { initConversationSearch, revealSearchHit } from "./conversation-search.mjs";
@@ -33,9 +33,23 @@ let sessions = [], refreshing = false, ready = false;
 let remoteHosts = [], hostView = "", refreshingHosts = false;
 let createOperationId = "";
 let sending = false, activityTimer, streamWarning = "";
-let directSessionId = paneSession ?? "", composerRecipient = "", previewKey = "", previewIdentity = "", warning = "";
+let directSessionId = paneSession ?? "", composerRecipient = "", composerSession, previewKey = "", previewIdentity = "", warning = "";
 let browserStorage; try { browserStorage = localStorage; } catch {}
 const histories = new Map(), drafts = new DraftStore(browserStorage);
+const serverDrafts = new ServerDraftStore({
+  read: id => api(`sessions/${encodeURIComponent(id)}/draft`),
+  write: (id, revision, text) => uploadFile(`/api/sessions/${encodeURIComponent(id)}/draft`, new Blob([text]), {
+    "X-Waga-Draft-Revision": revision,
+  }),
+  changed(id, restored) {
+    if (localSession()?.id !== id) return;
+    if (restored) {
+      $("#message").value = serverDrafts.get(id);
+      resizeComposer();
+    }
+    renderAttachment();
+  },
+});
 let anchoredHistory;
 const operations = new Map();
 const seenAttention = new Map();
@@ -373,7 +387,7 @@ function renderAttachment() {
     button.disabled = sending || (Boolean(uploading) && button.classList.contains("attachment-thumbnail"));
   }
   status.textContent = uploading === key ? "파일 저장 중…" : attachmentFeedback?.key === key ? attachmentFeedback.message
-    : text.length > inlineMessageLimit ? "긴 입력은 TXT 파일에 저장해 전송합니다." : "";
+    : serverDrafts.status(localSession()?.id) || (text.length > inlineMessageLimit ? "긴 입력은 TXT 파일에 저장해 전송합니다." : "");
   status.hidden = !status.textContent;
 }
 function renderAttachmentList() {
@@ -445,14 +459,20 @@ function renderDetail() {
   const recipientChanged = composerRecipient !== recipientKey();
   if (recipientChanged) {
     sessionMenu.hidePopover();
-    composerRecipient = recipientKey(); $("#message").value = drafts.get(composerRecipient) ?? "";
+    composerRecipient = recipientKey();
     renderAttachmentList();
+  }
+  const draftSession = localSession()?.id;
+  const draftChanged = composerSession !== draftSession;
+  if (draftChanged) {
+    composerSession = draftSession;
+    $("#message").value = draftSession ? serverDrafts.load(draftSession, drafts.get(composerRecipient) ?? "") : "";
   }
   $("#message").disabled = !localSession();
   $("#query-form").hidden = Boolean(session()?.hostId);
   renderAttachment();
   $("#detail").hidden = false; $("#node-title").textContent = session()?.name ?? "세션 대화";
-  if (recipientChanged) resizeComposer();
+  if (draftChanged) resizeComposer();
   const selected = session();
   $("#open-review").disabled = !localSession();
   if (reviewRequest && reviewRequest.sessionId !== selected?.id) closeReview();
@@ -1083,9 +1103,9 @@ function editAttachment(file, target) {
     if (key === recipientKey()) { renderAttachmentList(); renderAttachment(); }
   });
 }
-async function uploadFile(route, content) {
+async function uploadFile(route, content, headers) {
   const response = await fetch(route, {
-    method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: content,
+    method: "POST", headers: { "Content-Type": "application/octet-stream", ...headers }, body: content,
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error?.message ?? "파일을 저장하지 못했습니다.");
@@ -1097,8 +1117,8 @@ async function uploadAttachment(file, id) {
 }
 async function prepareMessage(message) {
   if (message.length <= inlineMessageLimit) return message;
-  const { path } = await uploadFile("/api/message-file", new Blob([message]));
-  return `아래 TXT 파일의 전체 내용을 제가 보낸 메시지로 읽어 주세요.\n${path}`;
+  const { deliveryText } = await uploadFile("/api/message-file", new Blob([message]));
+  return deliveryText;
 }
 async function saveAttachments(files, target) {
   if (!files.length || !target || uploading || sending) return;
@@ -1159,7 +1179,16 @@ window.addEventListener("storage", event => {
   renderAttachmentList();
   renderAttachment();
 });
-$("#message").addEventListener("input", () => { resizeComposer(); drafts.set(recipientKey(), $("#message").value); renderAttachment(); });
+$("#message").addEventListener("input", () => {
+  resizeComposer();
+  serverDrafts.set(localSession()?.id, $("#message").value);
+});
+$("#message").addEventListener("blur", () => { void serverDrafts.flush(localSession()?.id); });
+window.addEventListener("beforeunload", event => {
+  if (!serverDrafts.hasUnsaved()) return;
+  event.preventDefault();
+  event.returnValue = "";
+});
 $("#message").addEventListener("keydown", event => {
   if (event.key === "Escape" && paneActive && !sending && $("#session-status").dataset.state === "working"
     && !event.defaultPrevented && !event.isComposing
@@ -1212,9 +1241,12 @@ $("#query-form").addEventListener("submit", async event => {
     } : undefined);
     const sent = new Set(files.map(file => file.path));
     if (sent.size) drafts.setFiles(recipient, drafts.getFiles(recipient).filter(file => !sent.has(file.path)));
-    if (drafts.get(recipient) === text) drafts.set(recipient, "");
+    if (serverDrafts.get(id) === text) {
+      serverDrafts.set(id, "");
+      void serverDrafts.flush(id);
+    }
     if (recipient === recipientKey()) {
-      if (input.value === text) input.value = drafts.get(recipient) ?? "";
+      if (input.value === text) input.value = serverDrafts.get(id);
       renderAttachmentList();
       resizeComposer();
     }

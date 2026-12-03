@@ -1,5 +1,87 @@
 const maxDrafts = 100;
 
+export class ServerDraftStore {
+  constructor({ read, write, changed }) {
+    this.read = read;
+    this.write = write;
+    this.changed = changed;
+    this.rows = new Map();
+  }
+
+  load(id, legacyText) {
+    if (!this.rows.has(id)) {
+      const row = { text: legacyText, dirty: false };
+      this.rows.set(id, row);
+      void this.#restore(id, row);
+    }
+    return this.get(id);
+  }
+
+  get(id) { return this.rows.get(id)?.text ?? ""; }
+  status(id) {
+    const row = this.rows.get(id);
+    return row?.error || (row?.dirty ? "초안 저장 중…" : "");
+  }
+  hasUnsaved() { return [...this.rows.values()].some(row => row.dirty); }
+
+  set(id, text) {
+    const row = this.rows.get(id);
+    if (!row || row.text === text) return;
+    row.text = text;
+    row.dirty = true;
+    row.error = "";
+    this.changed(id);
+    this.#schedule(id, row);
+  }
+
+  #schedule(id, row) {
+    clearTimeout(row.timer);
+    row.timer = setTimeout(() => void this.flush(id), 650);
+  }
+
+  async #restore(id, row) {
+    row.restoring = true;
+    let restored = false;
+    try {
+      const saved = await this.read(id);
+      row.revision = saved.revision;
+      row.error = "";
+      if (!row.dirty && saved.revision !== "new") {
+        row.text = saved.text;
+        restored = true;
+      }
+      if (row.text && saved.revision === "new") row.dirty = true;
+      if (row.dirty) this.#schedule(id, row);
+    } catch (error) {
+      row.error = `초안 조회 실패 · ${error.message}`;
+    } finally {
+      row.restoring = false;
+      this.changed(id, restored);
+    }
+  }
+
+  async flush(id) {
+    const row = this.rows.get(id);
+    if (!row?.dirty || row.saving || row.restoring) return;
+    clearTimeout(row.timer);
+    if (!row.revision) { await this.#restore(id, row); return; }
+    const { text, revision } = row;
+    row.saving = true;
+    try {
+      const saved = await this.write(id, revision, text);
+      row.revision = saved.revision;
+      row.dirty = row.text !== text;
+      if (row.dirty) this.#schedule(id, row);
+      row.error = "";
+    } catch (error) {
+      row.error = `초안 저장 실패 · ${error.message}`;
+    } finally {
+      row.saving = false;
+      this.changed(id);
+    }
+  }
+}
+
 // Scope drafts to both the work step and the exact native recipient.
 export class DraftStore {
   constructor(storage, key = "waga.drafts.v1") {
