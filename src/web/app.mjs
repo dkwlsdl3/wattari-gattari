@@ -10,6 +10,7 @@ import { initImageEditor } from "./image-editor.mjs";
 import { api } from "./api.mjs";
 const $ = selector => document.querySelector(selector);
 const messageViewport = $("#messages"), latestMessages = $("#latest-messages");
+let followingLatest = true;
 const embedded = location.pathname === "/pane" && window.parent !== window;
 const paneSession = embedded ? new URLSearchParams(location.search).get("session") : null;
 const creationPane = embedded && paneSession === null;
@@ -270,13 +271,16 @@ function nearLatest() {
   return messageViewport.scrollHeight - messageViewport.scrollTop - messageViewport.clientHeight <= 24;
 }
 function updateLatestButton() {
-  latestMessages.hidden = !anchoredHistory && nearLatest();
+  followingLatest = !anchoredHistory && nearLatest();
+  latestMessages.hidden = followingLatest;
+}
+function keepLatestInView() {
+  if (followingLatest && !anchoredHistory) messageViewport.scrollTop = messageViewport.scrollHeight;
+  updateLatestButton();
 }
 function updateConversationEnd(update) {
-  const follow = !anchoredHistory && nearLatest();
   update();
-  if (follow) messageViewport.scrollTop = messageViewport.scrollHeight;
-  updateLatestButton();
+  keepLatestInView();
 }
 function renderSessionStatus() {
   const selected = session(), status = $("#session-status");
@@ -477,7 +481,7 @@ function renderConversation() {
   const key = JSON.stringify([identity, anchored, history?.nextCursor, history?.loading, selected?.hostId && [selected.webHistory, selected.hostReachable], items]); if (key === previewKey) return;
   const scrollTop = messages.scrollTop;
   const changed = identity !== previewIdentity;
-  const follow = changed || (!anchored && nearLatest());
+  const follow = changed || (!anchored && followingLatest);
   previewIdentity = identity; previewKey = key;
   if (changed) transcript.replaceChildren();
   const existing = new Map([...transcript.children].map(node => [node.dataset.messageId, node]));
@@ -801,7 +805,7 @@ messageViewport.addEventListener("scroll", () => {
   while (scrollPositions.size > 20) scrollPositions.delete(scrollPositions.keys().next().value);
   if (messageViewport.scrollTop < 80) void loadHistory(true);
 });
-new ResizeObserver(updateLatestButton).observe(messageViewport);
+new ResizeObserver(keepLatestInView).observe(messageViewport);
 latestMessages.onclick = () => {
   if (anchoredHistory) {
     anchoredHistory = undefined;
