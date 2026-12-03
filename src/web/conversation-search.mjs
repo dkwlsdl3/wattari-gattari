@@ -166,7 +166,7 @@ export function initConversationSearch({ api, sessionId, openResult }) {
   });
   list.addEventListener("scroll", () => { if (dialog.open) scroll = list.scrollTop; });
   dialog.addEventListener("close", () => { stop(); navigation?.abort(); navigation = null; });
-  return { restore(state) {
+  return { open, restore(state) {
     if (typeof state?.q === "string" && ["all", "current"].includes(state.scope) && Number.isFinite(state.scroll)) nextState = state;
   } };
 }

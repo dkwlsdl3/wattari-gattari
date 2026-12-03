@@ -263,11 +263,14 @@ test("web requires local authentication and same-origin JSON for mutations", asy
   let submitted = 0;
   const f = await fixture(t, { ask: async () => { submitted++; return { reply: "ok" }; } });
   const page = await f.request("/");
-  assert.equal(page.status, 200); assert.match(await page.text(), /세션 대화/);
+  assert.equal(page.status, 200);
   assert.match(page.headers.get("content-security-policy"), /frame-ancestors 'none'/);
   const desktop = await f.request("/desktop");
   assert.equal(desktop.status, 200);
   assert.match(desktop.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+  assert.equal(await page.text(), await desktop.text());
+  const list = await f.request("/list");
+  assert.equal(list.status, 200); assert.match(await list.text(), /세션 대화/);
   const pane = await f.request("/pane");
   assert.equal(pane.status, 200);
   assert.match(pane.headers.get("content-security-policy"), /frame-ancestors 'self'/);

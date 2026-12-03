@@ -30,7 +30,8 @@ import { GlobalDock } from "./global-dock.mjs";
 import { loadHosts, queryHost, queryHostHistory, remoteCommand } from "./global-hosts.mjs";
 
 const ASSETS = new Map([
-  ["/", ["index.html", "text/html; charset=utf-8"]],
+  ["/", ["desktop.html", "text/html; charset=utf-8"]],
+  ["/list", ["index.html", "text/html; charset=utf-8"]],
   ["/pane", ["index.html", "text/html; charset=utf-8"]],
   ["/desktop", ["desktop.html", "text/html; charset=utf-8"]],
   ["/desktop.mjs", ["desktop.mjs", "text/javascript; charset=utf-8"]],

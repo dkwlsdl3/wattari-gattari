@@ -9,6 +9,7 @@ import { initSettings } from "./settings.mjs";
 import { initImageEditor } from "./image-editor.mjs";
 import { api } from "./api.mjs";
 const $ = selector => document.querySelector(selector);
+const messageViewport = $("#messages"), latestMessages = $("#latest-messages");
 const embedded = location.pathname === "/pane" && window.parent !== window;
 const paneSession = embedded ? new URLSearchParams(location.search).get("session") : null;
 const creationPane = embedded && paneSession === null;
@@ -265,12 +266,17 @@ function renderFormatted(node, text, format) {
 }
 function notice(message = "") { $("#notice").textContent = message; $("#notice").hidden = !message; }
 function render() { renderSidebar(); renderDetail(); }
+function nearLatest() {
+  return messageViewport.scrollHeight - messageViewport.scrollTop - messageViewport.clientHeight <= 24;
+}
+function updateLatestButton() {
+  latestMessages.hidden = !anchoredHistory && nearLatest();
+}
 function updateConversationEnd(update) {
-  const messages = $("#messages");
-  const distance = messages.scrollHeight - messages.scrollTop - messages.clientHeight;
+  const follow = !anchoredHistory && nearLatest();
   update();
-  if (distance < 80) messages.scrollTop = messages.scrollHeight;
-  $("#latest-messages").hidden = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 100;
+  if (follow) messageViewport.scrollTop = messageViewport.scrollHeight;
+  updateLatestButton();
 }
 function renderSessionStatus() {
   const selected = session(), status = $("#session-status");
@@ -471,7 +477,7 @@ function renderConversation() {
   const key = JSON.stringify([identity, anchored, history?.nextCursor, history?.loading, selected?.hostId && [selected.webHistory, selected.hostReachable], items]); if (key === previewKey) return;
   const scrollTop = messages.scrollTop;
   const changed = identity !== previewIdentity;
-  const follow = changed || messages.scrollHeight - messages.scrollTop - messages.clientHeight < 80;
+  const follow = changed || (!anchored && nearLatest());
   previewIdentity = identity; previewKey = key;
   if (changed) transcript.replaceChildren();
   const existing = new Map([...transcript.children].map(node => [node.dataset.messageId, node]));
@@ -543,7 +549,7 @@ function renderConversation() {
   for (const child of [...transcript.children]) if (!retained.has(child)) child.remove();
   for (const [index, node] of ordered.entries()) if (transcript.children[index] !== node) transcript.insertBefore(node, transcript.children[index] || null);
   messages.scrollTop = changed && scrollPositions.has(identity) ? scrollPositions.get(identity) : follow ? messages.scrollHeight : scrollTop;
-  $("#latest-messages").hidden = !anchored && messages.scrollHeight - messages.scrollTop - messages.clientHeight < 100;
+  updateLatestButton();
   focusAttention();
 }
 async function loadHistory(older = false, streamedPage) {
@@ -793,24 +799,22 @@ for (const action of ["rename", "archive"]) $(`#${action}-form`).addEventListene
     await refresh();
   } catch (error) { notice(error.message); } finally { button.disabled = false; }
 });
-$("#messages").addEventListener("scroll", () => {
-  $("#latest-messages").hidden = !anchoredHistory && $("#messages").scrollHeight - $("#messages").scrollTop - $("#messages").clientHeight < 100;
-  if (!anchoredHistory) scrollPositions.set(previewIdentity, $("#messages").scrollTop);
+messageViewport.addEventListener("scroll", () => {
+  updateLatestButton();
+  if (!anchoredHistory) scrollPositions.set(previewIdentity, messageViewport.scrollTop);
   while (scrollPositions.size > 20) scrollPositions.delete(scrollPositions.keys().next().value);
-  if ($("#messages").scrollTop < 80) void loadHistory(true);
+  if (messageViewport.scrollTop < 80) void loadHistory(true);
 });
-new ResizeObserver(() => {
-  const detail = $("#detail").getBoundingClientRect(), messages = $("#messages").getBoundingClientRect();
-  $("#latest-messages").style.bottom = `${Math.max(0, detail.bottom - messages.bottom) + 14}px`;
-}).observe($("#messages"));
-$("#latest-messages").onclick = () => {
+new ResizeObserver(updateLatestButton).observe(messageViewport);
+latestMessages.onclick = () => {
   if (anchoredHistory) {
     anchoredHistory = undefined;
     renderConversation();
     void loadHistory();
   }
-  $("#messages").scrollTop = $("#messages").scrollHeight;
-  $("#latest-messages").hidden = true;
+  messageViewport.scrollTop = messageViewport.scrollHeight;
+  messageViewport.focus({ preventScroll: true });
+  updateLatestButton();
 };
 const filePreview = $("#file-preview"), previewImage = $("#preview-image"), previewText = $("#preview-text"), previewStatus = $("#preview-file-status");
 const previewCode = $("#preview-code"), previewNumbers = $("#preview-line-numbers"), previewLine = $("#preview-line");
@@ -1080,6 +1084,7 @@ if (embedded) {
   });
   window.addEventListener("message", event => {
     if (event.origin !== location.origin || event.source !== window.parent) return;
+    if (event.data?.type === "waga:open-conversation-search" && paneSession) { conversationSearch.open(); return; }
     if (event.data?.type === "waga:show-search-result" && paneSession && typeof event.data.messageId === "string") {
       conversationSearch.restore(event.data.searchState);
       void openSearchResult({ sessionId: paneSession, id: event.data.messageId }, AbortSignal.timeout(30_000))

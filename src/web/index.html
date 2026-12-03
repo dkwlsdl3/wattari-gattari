@@ -40,15 +40,17 @@
     <div class="session-content">
       <div class="session-heading"><div><h1 id="node-title">세션 선택</h1></div><div class="session-actions"><button id="open-review" aria-expanded="false" aria-controls="review-panel" disabled>검토</button><button id="connect-session" disabled>터미널 연결</button><button id="rename-session" disabled>이름 변경</button><button id="archive-session" disabled>보관</button></div></div>
       <section id="detail" aria-label="세션 대화" hidden>
-        <div id="messages" class="messages" aria-label="대화">
-          <div id="transcript" role="log" aria-label="대화 내역"></div>
-          <p id="session-status" class="conversation-status" role="status" hidden></p>
-          <section id="native-fallback" aria-label="추가 터미널 입력" hidden inert>
-            <p class="muted native-input-hint">세션에서 추가 입력을 기다리고 있습니다.</p>
-            <div id="terminal-viewport" tabindex="0" aria-label="터미널 화면 스크롤"><div id="terminal-screen"></div></div>
-          </section>
+        <div class="conversation-viewport">
+          <div id="messages" class="messages" aria-label="대화" tabindex="0">
+            <div id="transcript" role="log" aria-label="대화 내역"></div>
+            <p id="session-status" class="conversation-status" role="status" hidden></p>
+            <section id="native-fallback" aria-label="추가 터미널 입력" hidden inert>
+              <p class="muted native-input-hint">세션에서 추가 입력을 기다리고 있습니다.</p>
+              <div id="terminal-viewport" tabindex="0" aria-label="터미널 화면 스크롤"><div id="terminal-screen"></div></div>
+            </section>
+          </div>
+          <button id="latest-messages" type="button" hidden>최신 대화로 ↓</button>
         </div>
-        <button id="latest-messages" type="button" hidden>최근 대화 ↓</button>
         <div id="operation-status" class="operation-status" role="status" hidden></div>
         <section id="session-question" aria-label="승인 요청" hidden><pre id="question-text"></pre><div id="question-choices"></div></section>
         <form id="query-form">

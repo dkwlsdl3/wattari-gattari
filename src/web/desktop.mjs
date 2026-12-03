@@ -175,7 +175,11 @@ function resizeWindow(code) {
 }
 
 function shortcut(code, shiftKey) {
-  if (shiftKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(code)) resizeWindow(code);
+  if (!shiftKey && code === "KeyF") {
+    const active = frames.get(wm.getState().focusedId);
+    if (!active?.searchReady) return false;
+    active.frame.contentWindow.postMessage({ type: "waga:open-conversation-search" }, location.origin);
+  } else if (shiftKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(code)) resizeWindow(code);
   else if (!shiftKey && code === "KeyN") openCreator();
   else if (!shiftKey && code === "KeyW") showPicker("windows");
   else if (!shiftKey && code === "KeyS") showPicker("sessions");
