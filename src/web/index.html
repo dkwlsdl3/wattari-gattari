@@ -126,7 +126,7 @@
   <dialog id="create-dialog"><form id="create-form">
     <h2>새 세션</h2>
     <label for="create-workspace">프로젝트 폴더</label><select id="create-workspace"></select>
-    <label for="create-provider">제공자</label><select id="create-provider"><option value="codex">Codex</option><option value="claude">Claude</option></select>
+    <fieldset id="create-provider"><legend>제공자</legend></fieldset>
     <label for="create-message">작업 지시</label><textarea id="create-message" rows="5" maxlength="16000" required></textarea>
     <p id="create-cwd" class="muted"></p><p id="create-error" role="alert"></p>
     <div class="actions"><button type="button" data-close="create-dialog">취소</button><button id="create-submit" class="primary">생성</button></div>

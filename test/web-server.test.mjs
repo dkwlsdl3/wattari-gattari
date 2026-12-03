@@ -857,8 +857,8 @@ test("web exposes dock usage labels and observation time without provider creden
   assert.equal((await f.request("/api/sessions")).status, 401);
   const data = await (await f.get("/api/sessions")).json();
   assert.deepEqual(data.usage, [
-    { provider: "claude", label: "Claude 5시간 65% 남음 · 주간 94% 남음", observedAt },
-    { provider: "codex", label: "Codex 주간 81% 남음", observedAt },
+    { provider: "claude", label: "Claude 5시간 65% 남음 · 주간 94% 남음", summary: "5시간 65% 남음 · 주간 94% 남음", observedAt },
+    { provider: "codex", label: "Codex 주간 81% 남음", summary: "주간 81% 남음", observedAt },
   ]);
   assert.ok(!JSON.stringify(data).includes("must-not-leak"));
 });

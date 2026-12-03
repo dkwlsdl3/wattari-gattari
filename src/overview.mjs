@@ -373,13 +373,13 @@ function remaining(value) {
   return Math.max(0, Math.min(100, Math.round(value)));
 }
 
-export function formatCodexUsage(usage) {
+export function formatCodexUsage(usage, { includeProvider = true } = {}) {
   if (!Number.isFinite(usage?.remainingPercent)) return null;
   const scope = usage.windowDurationMins === 7 * 24 * 60 ? "주간 " : "";
-  return `Codex ${scope}${remaining(usage.remainingPercent)}% 남음${resetLabel(usage.resetsAt)}`;
+  return `${includeProvider ? "Codex " : ""}${scope}${remaining(usage.remainingPercent)}% 남음${resetLabel(usage.resetsAt)}`;
 }
 
-export function formatClaudeUsage(usage) {
+export function formatClaudeUsage(usage, { includeProvider = true } = {}) {
   const parts = [];
   for (const [label, window] of [["5시간", usage?.fiveHour], ["주간", usage?.weekly]]) {
     if (!Number.isFinite(window?.remainingPercent)) continue;
@@ -387,7 +387,7 @@ export function formatClaudeUsage(usage) {
     parts.push(`${label} ${remaining(window.remainingPercent)}% 남음${reset ? ` (${reset})` : ""}`);
   }
   if (!parts.length) return null;
-  return `Claude ${parts.join(" · ")}`;
+  return `${includeProvider ? "Claude " : ""}${parts.join(" · ")}`;
 }
 
 function coloredUsageLine(segments, width) {

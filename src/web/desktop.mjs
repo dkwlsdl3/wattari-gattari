@@ -2,6 +2,7 @@ import { attachDesktop, createWindowManager } from "/wmkit/index.js";
 import { api } from "./api.mjs";
 import { initSettings } from "./settings.mjs";
 import { initConversationSearch } from "./conversation-search.mjs";
+import { providerBrands, providerIcon } from "./provider-icon.mjs";
 
 const $ = selector => document.querySelector(selector);
 const surface = $("#desktop");
@@ -12,10 +13,6 @@ const creator = "new-session";
 const layoutKey = "waga:desktop-windows";
 const frames = new Map();
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-const providers = {
-  codex: { label: "Codex", icon: "/codex-icon.png" },
-  claude: { label: "Claude", icon: "/claude-icon.svg" },
-};
 let sessions = new Map(), localRows = [], remoteRows = [];
 let localHostName = "", localPcName = "";
 let refreshing = false, pickerMode = "sessions", pickerSelection = null, alertKey = "";
@@ -34,22 +31,21 @@ function hostLabel(row) {
 }
 
 function titleOf(row) {
-  return [hostLabel(row), providers[row.provider]?.label, row.name].filter(Boolean).join(" · ");
+  return [hostLabel(row), providerBrands.get(row.provider)?.name, row.name].filter(Boolean).join(" · ");
 }
 
-function renderCaption(caption, row, title) {
+function sessionLabel(row, title) {
+  const caption = document.createElement("span");
+  caption.className = "session-label";
   caption.title = title;
-  const provider = providers[row?.provider];
-  if (!provider) { caption.textContent = title; return; }
+  if (!row) { caption.textContent = title; return caption; }
   const host = document.createElement("span"), name = document.createElement("span");
-  host.className = "window-caption-host";
+  host.className = "session-label-host";
   host.textContent = hostLabel(row);
-  name.className = "window-caption-name";
+  name.className = "session-label-name";
   name.textContent = row.name;
-  const icon = new Image(20, 20);
-  icon.src = provider.icon;
-  icon.alt = icon.title = provider.label;
-  caption.replaceChildren(host, icon, name);
+  caption.append(host, providerIcon(row.provider), name);
+  return caption;
 }
 
 function updateActivity(forceId) {
@@ -66,8 +62,8 @@ function renderTaskbar() {
   const { focusedId } = wm.getState();
   $("#desktop-empty").hidden = frames.size > 0;
   $("#taskbar-buttons").replaceChildren(...Array.from(frames, ([id, entry]) => {
-    const task = button(entry.title, () => wm.focus(id));
-    task.title = entry.title;
+    const task = button("", () => wm.focus(id));
+    task.append(sessionLabel(entry.session, entry.title));
     task.setAttribute("aria-pressed", String(id === focusedId));
     return task;
   }));
@@ -90,9 +86,8 @@ function showWindow(id, title, bounds) {
   element.tabIndex = 0;
   const titlebar = document.createElement("header");
   titlebar.setAttribute("data-wm-drag", "");
-  const caption = document.createElement("span");
-  caption.className = "window-caption";
-  renderCaption(caption, sessions.get(id), title);
+  const session = sessions.get(id);
+  const caption = sessionLabel(session, title);
   titlebar.append(caption,
     windowButton("최소화", "−", "data-wm-minimize"),
     windowButton("최대화 또는 복원", "□", "data-wm-maximize"),
@@ -124,7 +119,7 @@ function showWindow(id, title, bounds) {
     });
   }
   const detach = controller.attachWindow(id, element);
-  frames.set(id, { frame, detach, element, title, caption });
+  frames.set(id, { frame, detach, element, title, caption, session });
   renderTaskbar();
   updateActivity(id);
 }
@@ -216,12 +211,12 @@ function highlightPicker(choice) {
 function renderPicker() {
   const search = pickerSearch.value.trim().toLocaleLowerCase();
   const rows = pickerMode === "windows"
-    ? Array.from(frames, ([id, entry]) => ({ id, name: entry.title }))
+    ? Array.from(frames, ([id, entry]) => ({ id, title: entry.title, session: entry.session }))
     : Array.from(pickerMode === "waiting" ? waitingSessions() : sessions.values(),
-      row => ({ id: row.id, name: titleOf(row), workspace: row.workspace }));
-  const choices = rows.filter(row => `${row.name} ${row.workspace ?? ""}`.toLocaleLowerCase().includes(search))
+      session => ({ id: session.id, title: titleOf(session), workspace: session.workspace, session }));
+  const choices = rows.filter(row => `${row.title} ${row.workspace ?? ""}`.toLocaleLowerCase().includes(search))
     .map((row, index) => {
-      const choice = button(row.name, () => {
+      const choice = button("", () => {
         picker.close();
         if (pickerMode === "windows") {
           wm.focus(row.id);
@@ -234,6 +229,7 @@ function renderPicker() {
       choice.tabIndex = -1;
       choice.setAttribute("role", "option");
       choice.setAttribute("aria-selected", "false");
+      choice.append(sessionLabel(row.session, row.title));
       if (row.workspace) {
         const workspace = document.createElement("small");
         workspace.textContent = row.workspace;
@@ -329,10 +325,13 @@ function refreshDesktopRows() {
     const row = sessions.get(id);
     if (!row) continue;
     const title = titleOf(row);
-    if (entry.title === title) continue;
+    if (entry.session && entry.title === title) continue;
+    entry.session = row;
     entry.title = title;
     entry.frame.title = title;
-    renderCaption(entry.caption, row, title);
+    const caption = sessionLabel(row, title);
+    entry.caption.replaceWith(caption);
+    entry.caption = caption;
     wm.update(id, { title });
     renamed = true;
   }
@@ -345,7 +344,11 @@ function refreshDesktopRows() {
   alertKey = currentKey;
   $("#needs-input-count").textContent = `입력 대기 ${alerts.length}`;
   $("#needs-input-strip").hidden = alerts.length === 0;
-  $("#needs-input-buttons").replaceChildren(...alerts.map(row => button(titleOf(row), () => openWaitingSession(row.id))));
+  $("#needs-input-buttons").replaceChildren(...alerts.map(row => {
+    const alert = button("", () => openWaitingSession(row.id));
+    alert.append(sessionLabel(row, titleOf(row)));
+    return alert;
+  }));
 }
 
 async function refreshSessions() {

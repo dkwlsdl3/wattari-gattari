@@ -8,6 +8,7 @@ import { formatCommand, formatFileSource, formatMarkdown, formatToolOutput, pngP
 import { initSettings } from "./settings.mjs";
 import { initImageEditor } from "./image-editor.mjs";
 import { api } from "./api.mjs";
+import { providerBrands, providerIcon } from "./provider-icon.mjs";
 const $ = selector => document.querySelector(selector);
 const messageViewport = $("#messages"), latestMessages = $("#latest-messages");
 const transcript = $("#transcript");
@@ -214,13 +215,13 @@ function renderSidebar() {
       const button = el("button", undefined, "session-choice"); button.dataset.sessionId = row.id; button.dataset.action = "select"; button.setAttribute("aria-current", String(row.id === directSessionId));
       button.title = `${row.name}
 ${row.cwd}`;
-      const providerName = row.provider === "claude" ? `Claude${row.kind === "interactive" ? " CLI" : row.kind === "background" ? " BG" : ""}` : "Codex";
+      const providerMode = row.provider === "claude" ? ({ interactive: "CLI", background: "BG" })[row.kind] : undefined;
       const status = el("small", undefined, "session-state");
       const context = byStatus
         ? el("span", `${row.hostName ? `${row.hostName} · ` : ""}${workspaceName(row.workspace)}`, "session-project")
         : el("span", nativeStates[row.status] ?? "상태 미확인", `state-${row.status}`);
       if (byStatus) context.title = row.workspace;
-      status.append(providerLabel(row.provider, providerName), " · ", context);
+      status.append(providerLabel(row.provider, providerMode), " · ", context);
       button.append(el("span", row.name, "session-name"), status);
       button.addEventListener("click", () => { void selectSession(row.id); }); line.append(button);
       list.append(line);
@@ -269,8 +270,9 @@ function el(tag, text, className) {
   const item = document.createElement(tag); if (text !== undefined) item.textContent = text; if (className) item.className = className; return item;
 }
 function providerLabel(provider, text) {
-  const label = el("span", text, "provider-label");
-  label.dataset.provider = provider;
+  const label = el("span", undefined, "provider-label");
+  label.append(providerIcon(provider));
+  if (text) label.append(text);
   return label;
 }
 function renderFormatted(node, text, format) {
@@ -759,7 +761,7 @@ async function refresh() {
     if (version === orderVersion && !moving) sessions = discovery.sessions;
     const usage = $("#provider-usage"); usage.replaceChildren();
     for (const row of discovery.usage ?? []) {
-      const item = providerLabel(row.provider, row.label || `${row.provider === "claude" ? "Claude" : "Codex"} 사용량 미확인`);
+      const item = providerLabel(row.provider, row.summary || "사용량 미확인");
       item.title = row.observedAt ? `마지막 조회: ${new Date(row.observedAt).toLocaleString()}` : "아직 사용량을 받지 못했습니다.";
       usage.append(item);
     }
@@ -1138,6 +1140,17 @@ $("#query-form").addEventListener("submit", async event => {
     if (embedded && !paneActive) controls.disconnect();
   }
 });
+const createProviders = $("#create-provider");
+for (const provider of providerBrands.keys()) {
+  const option = el("label", undefined, "provider-option");
+  const radio = el("input");
+  radio.type = "radio";
+  radio.name = "provider";
+  radio.value = provider;
+  radio.defaultChecked = provider === "codex";
+  option.append(radio, providerIcon(provider));
+  createProviders.append(option);
+}
 $("#new-session").addEventListener("click", () => {
   $("#create-workspace").value = localSession()?.workspace ?? $("#create-workspace").value;
   $("#create-error").textContent = ""; $("#create-dialog").showModal(); $("#create-message").focus();
@@ -1147,7 +1160,8 @@ function setCreateBusy(busy) {
   $("#create-submit").textContent = busy ? "생성 중…" : "생성";
 }
 $("#create-form").addEventListener("submit", async event => {
-  event.preventDefault(); if (createOperationId) return; const originKey = activeKey(); const input = { provider: $("#create-provider").value, workspace: $("#create-workspace").value, message: $("#create-message").value };
+  event.preventDefault(); if (createOperationId) return; const originKey = activeKey();
+  const input = { provider: createProviders.querySelector("input:checked").value, workspace: $("#create-workspace").value, message: $("#create-message").value };
   notice(); setCreateBusy(true);
   $("#create-error").textContent = "";
   try {

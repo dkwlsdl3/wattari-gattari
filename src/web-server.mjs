@@ -38,6 +38,7 @@ const ASSETS = new Map([
   ["/desktop.css", ["desktop.css", "text/css; charset=utf-8"]],
   ["/codex-icon.png", ["codex-icon.png", "image/png"]],
   ["/claude-icon.svg", ["claude-icon.svg", "image/svg+xml"]],
+  ["/provider-icon.mjs", ["provider-icon.mjs", "text/javascript; charset=utf-8"]],
   ["/galaxy-3.4.0.min.js", ["vendor/galaxy-3.4.0.min.js", "text/javascript; charset=utf-8"]],
   ["/milky-way.jpg", ["milky-way.jpg", "image/jpeg"]],
   ["/api.mjs", ["api.mjs", "text/javascript; charset=utf-8"]],
@@ -661,7 +662,8 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
       if (request.method === "GET" && url.pathname === "/api/sessions") {
         const { sessions, warnings, providerUsage = {} } = await discover();
         const usage = [["claude", formatClaudeUsage], ["codex", formatCodexUsage]].map(([provider, format]) => ({
-          provider, label: format(providerUsage[provider]), observedAt: providerUsage[provider]?.observedAt ?? null,
+          provider, label: format(providerUsage[provider]), summary: format(providerUsage[provider], { includeProvider: false }),
+          observedAt: providerUsage[provider]?.observedAt ?? null,
         }));
         json(response, 200, { sessions: webSessions(sessions), warnings, cwd, usage }); return;
       }
