@@ -15,6 +15,7 @@ const embedded = location.pathname === "/pane" && window.parent !== window;
 const paneSession = embedded ? new URLSearchParams(location.search).get("session") : null;
 const creationPane = embedded && paneSession === null;
 let paneActive = !embedded, paneCreated = false;
+let waitingFocusRequested = false;
 if (embedded) document.body.classList.add("window-pane");
 function notifyDesktop(type, detail) {
   if (embedded) window.parent.postMessage({ type, detail }, location.origin);
@@ -320,6 +321,16 @@ function renderNativeInput() {
   }
   controls.syncInput();
   focusAttention();
+  focusWaitingInput();
+}
+function focusWaitingInput() {
+  if (!waitingFocusRequested || !paneActive || $("dialog[open]")) return;
+  const target = $("#session-question:not([hidden]) #question-choices button:enabled")
+    || $("#native-fallback:not([hidden]) #terminal-viewport")
+    || (session()?.hostId && $("#connect-session:enabled"));
+  if (!target) return;
+  waitingFocusRequested = false;
+  target.focus();
 }
 function attachmentMessage(text, files) {
   const parts = files.map(file => file.path);
@@ -397,9 +408,9 @@ function renderDetail() {
   const selected = session();
   $("#open-review").disabled = !localSession();
   if (reviewRequest && reviewRequest.sessionId !== selected?.id) closeReview();
-  renderNativeInput();
   const pending = pendingForSession();
   $("#connect-session").disabled = !selected || selected.hostId && !selected.canConnect;
+  renderNativeInput();
   $("#rename-session").disabled = !localSession();
   $("#archive-session").disabled = !localSession() || selected.canArchive === false || Boolean(pending) || selected.status === "working";
   renderConversation();
@@ -1000,7 +1011,27 @@ window.addEventListener("storage", event => {
 });
 $("#message").addEventListener("input", () => { resizeComposer(); drafts.set(recipientKey(), $("#message").value); renderAttachment(); });
 $("#message").addEventListener("keydown", event => {
+  if (event.key === "Escape" && paneSession && paneActive && !event.defaultPrevented && !event.isComposing
+    && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !$("dialog[open]")) {
+    event.preventDefault();
+    notifyDesktop("waga:minimize-window");
+    return;
+  }
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (!$("#send").disabled) $("#query-form").requestSubmit(); }
+});
+$("#question-choices").addEventListener("keydown", event => {
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    if (!event.repeat) $("#message").focus({ preventScroll: true });
+    return;
+  }
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+  event.preventDefault();
+  const choices = [...event.currentTarget.querySelectorAll("button:enabled")];
+  const index = choices.indexOf(event.target);
+  const step = event.key === "ArrowUp" ? -1 : 1;
+  choices[index + step]?.focus();
 });
 $("#query-form").addEventListener("submit", async event => {
   event.preventDefault();
@@ -1084,7 +1115,7 @@ if (embedded) {
   document.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.isComposing || event.repeat || !event.altKey || event.ctrlKey || event.metaKey
       || document.querySelector("dialog[open]") || event.target.closest?.("#native-fallback")) return;
-    const shortcut = !event.shiftKey && ["KeyF", "KeyN", "KeyW", "KeyS"].includes(event.code)
+    const shortcut = !event.shiftKey && ["KeyF", "KeyN", "KeyW", "KeyS", "KeyI"].includes(event.code)
       || event.shiftKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.code);
     if (!shortcut) return;
     event.preventDefault();
@@ -1093,8 +1124,10 @@ if (embedded) {
   window.addEventListener("message", event => {
     if (event.origin !== location.origin || event.source !== window.parent) return;
     if (event.data?.type === "waga:appearance-saved") { void loadSettings(); return; }
-    if (event.data?.type === "waga:focus-composer" && paneSession && paneActive) {
-      if (!document.querySelector("dialog[open]")) $("#message").focus({ preventScroll: true });
+    if (event.data?.type === "waga:focus-window-input" && paneSession && paneActive && !$("dialog[open]")) {
+      waitingFocusRequested = event.data.detail === "approval";
+      if (waitingFocusRequested) focusWaitingInput();
+      else if (event.data.detail === "composer") $("#message").focus({ preventScroll: true });
       return;
     }
     if (event.data?.type === "waga:show-search-result" && paneSession && typeof event.data.messageId === "string") {
@@ -1105,7 +1138,7 @@ if (embedded) {
     if (event.data?.type !== "waga:window-active") return;
     paneActive = event.data.active === true;
     if (paneActive) openControls();
-    else { syncHistoryStream(); if (!sending) controls.disconnect(); }
+    else { waitingFocusRequested = false; syncHistoryStream(); if (!sending) controls.disconnect(); }
   });
   if (creationPane) $("#create-dialog").addEventListener("close", () => {
     if (!paneCreated && !createOperationId) notifyDesktop("waga:close-creator");

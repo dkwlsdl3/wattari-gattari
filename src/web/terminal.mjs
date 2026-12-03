@@ -59,9 +59,8 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
       choices.replaceChildren();
       if (next) {
         text.textContent = next.text;
-        const more = document.createElement("details"), summary = document.createElement("summary");
-        summary.textContent = "다른 선택지"; more.append(summary);
         for (const choice of next.choices) {
+          const item = document.createElement("li"); item.value = Number(choice.key);
           const button = document.createElement("button"); button.type = "button"; button.textContent = choice.label;
           button.addEventListener("click", () => {
             if (current !== generation || ws.readyState !== WebSocket.OPEN || answered === next.signature
@@ -72,10 +71,9 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
               () => { if (current === generation) notify("응답을 전달했습니다."); },
               error => { if (current === generation) notify(error.message); });
           });
-          if (choice === next.choices[0] || /^No\b/.test(choice.label)) choices.append(button);
-          else more.append(button);
+          item.append(button);
+          choices.append(item);
         }
-        if (more.children.length > 1) choices.append(more);
       }
       notify(next ? "승인 요청에 응답해 주세요." : "");
     }

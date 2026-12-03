@@ -130,11 +130,20 @@ function showSearchResult(entry) {
   entry.pendingSearch = undefined;
 }
 
-function focusWindowComposer(id) {
+function focusWindowInput(id, target) {
   const entry = frames.get(id);
   if (!entry || id === creator || wm.getState().focusedId !== id || document.querySelector("dialog[open]")) return;
-  if (!entry.paneReady) { entry.focusWhenReady = true; return; }
-  entry.frame.contentWindow.postMessage({ type: "waga:focus-composer" }, location.origin);
+  if (!entry.paneReady) { entry.focusWhenReady = target; return; }
+  entry.frame.contentWindow.postMessage({ type: "waga:focus-window-input", detail: target }, location.origin);
+}
+
+function waitingSessions() {
+  return [...sessions.values()].filter(row => row.status === "needs-input" && row.hostReachable !== false);
+}
+
+function openWaitingSession(id) {
+  openSession(id);
+  focusWindowInput(id, "approval");
 }
 
 const conversationSearch = initConversationSearch({
@@ -184,15 +193,16 @@ function renderPicker() {
   const search = pickerSearch.value.trim().toLocaleLowerCase();
   const rows = pickerMode === "windows"
     ? Array.from(frames, ([id, entry]) => ({ id, name: entry.title }))
-    : Array.from(sessions.values(), row => ({ id: row.id, name: titleOf(row), workspace: row.workspace }));
+    : Array.from(pickerMode === "waiting" ? waitingSessions() : sessions.values(),
+      row => ({ id: row.id, name: titleOf(row), workspace: row.workspace }));
   const choices = rows.filter(row => `${row.name} ${row.workspace ?? ""}`.toLocaleLowerCase().includes(search))
     .map((row, index) => {
       const choice = button(row.name, () => {
         picker.close();
         if (pickerMode === "windows") {
           wm.focus(row.id);
-          focusWindowComposer(row.id);
-        }
+          focusWindowInput(row.id, "composer");
+        } else if (pickerMode === "waiting") openWaitingSession(row.id);
         else openSession(row.id);
       });
       choice.id = `window-choice-${index}`;
@@ -216,7 +226,7 @@ function renderPicker() {
 
 function showPicker(mode) {
   pickerMode = mode;
-  $("#picker-heading").textContent = mode === "windows" ? "창 전환" : "세션 열기";
+  $("#picker-heading").textContent = mode === "windows" ? "창 전환" : mode === "waiting" ? "입력 대기 세션" : "세션 열기";
   pickerSearch.labels[0].textContent = mode === "windows" ? "창 검색" : "세션 검색";
   pickerSelection = null;
   pickerSearch.value = "";
@@ -243,6 +253,12 @@ function shortcut(code, shiftKey) {
   else if (!shiftKey && code === "KeyN") openCreator();
   else if (!shiftKey && code === "KeyW") showPicker("windows");
   else if (!shiftKey && code === "KeyS") showPicker("sessions");
+  else if (!shiftKey && code === "KeyI") {
+    const rows = waitingSessions();
+    if (!rows.length) return false;
+    if (rows.length === 1) openWaitingSession(rows[0].id);
+    else showPicker("waiting");
+  }
   else return false;
   return true;
 }
@@ -258,15 +274,17 @@ window.addEventListener("message", event => {
   if (!sender) return;
   const [id, entry] = sender, { type, detail } = event.data ?? {};
   if (type === "waga:window-focus") wm.focus(id);
-  if (type === "waga:window-shortcut" && id === wm.getState().focusedId && !document.querySelector("dialog[open]")) {
-    shortcut(detail?.code, detail?.shiftKey === true);
+  if (id === wm.getState().focusedId && !document.querySelector("dialog[open]")) {
+    if (type === "waga:window-shortcut") shortcut(detail?.code, detail?.shiftKey === true);
+    if (type === "waga:minimize-window" && id !== creator) wm.minimize(id);
   }
   if (type === "waga:pane-ready") {
     entry.paneReady = true;
     showSearchResult(entry);
     if (entry.focusWhenReady) {
-      entry.focusWhenReady = false;
-      focusWindowComposer(id);
+      const target = entry.focusWhenReady;
+      entry.focusWhenReady = undefined;
+      focusWindowInput(id, target);
     }
   }
   if (id !== creator) return;
@@ -294,15 +312,15 @@ function refreshDesktopRows() {
     renamed = true;
   }
   if (renamed) renderTaskbar();
-  if ($("#session-picker").open && pickerMode === "sessions") renderPicker();
+  if (picker.open && pickerMode !== "windows") renderPicker();
 
-  const alerts = [...sessions.values()].filter(row => row.status === "needs-input" && row.hostReachable !== false);
+  const alerts = waitingSessions();
   const currentKey = JSON.stringify(alerts.map(row => [row.id, titleOf(row)]));
   if (currentKey === alertKey) return;
   alertKey = currentKey;
   $("#needs-input-count").textContent = `입력 대기 ${alerts.length}`;
   $("#needs-input-strip").hidden = alerts.length === 0;
-  $("#needs-input-buttons").replaceChildren(...alerts.map(row => button(titleOf(row), () => openSession(row.id))));
+  $("#needs-input-buttons").replaceChildren(...alerts.map(row => button(titleOf(row), () => openWaitingSession(row.id))));
 }
 
 async function refreshSessions() {
