@@ -117,7 +117,8 @@ main:has(#review-panel:not([hidden])){grid-template-columns:minmax(245px,1fr) mi
 .bubble.session-event{max-height:240px;overflow:auto;padding:5px 10px;border-left:2px solid var(--line)}
 .session-event code{color:var(--accent)}
 .session-event-output{color:var(--text)}
-.bubble.activity summary{font-size:inherit;line-height:1.5;padding:4px 0}
+.bubble.activity summary{font-size:inherit;line-height:1.5;padding:4px 0;cursor:default}
+#transcript.control-held .bubble.activity summary:hover{cursor:grab}
 .bubble.activity[data-state=running] .activity-label{color:var(--accent)}
 .bubble.activity[data-state=error] .activity-label{color:var(--alert)}
 .activity-command{display:block;margin:3px 0 0 13px;color:var(--accent);white-space:pre-wrap;overflow-wrap:anywhere}

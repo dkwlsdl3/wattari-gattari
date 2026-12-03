@@ -10,6 +10,7 @@ import { initImageEditor } from "./image-editor.mjs";
 import { api } from "./api.mjs";
 const $ = selector => document.querySelector(selector);
 const messageViewport = $("#messages"), latestMessages = $("#latest-messages");
+const transcript = $("#transcript");
 let followingLatest = true;
 const embedded = location.pathname === "/pane" && window.parent !== window;
 const paneSession = embedded ? new URLSearchParams(location.search).get("session") : null;
@@ -523,7 +524,7 @@ async function openReview() {
   }
 }
 function renderConversation() {
-  const selected = session(), messages = $("#messages"), transcript = $("#transcript");
+  const selected = session(), messages = $("#messages");
   const identity = selected ? `${selected.id}:${selected.cwd}` : activeKey();
   const anchored = anchoredHistory?.identity === identity;
   const history = anchored ? anchoredHistory : histories.get(identity);
@@ -571,6 +572,9 @@ function renderConversation() {
         bubble.append(line);
       } else if (item.role === "activity") {
         const details = el("details"), summary = el("summary"), output = el("pre");
+        summary.addEventListener("click", event => {
+          if (event.detail > 0 && !event.ctrlKey) event.preventDefault();
+        });
         summary.append(el("span", "", "activity-label"), el("code", "", "activity-command"));
         details.append(summary, output); bubble.append(details, el("p", "", "activity-preview"));
       } else bubble.append(el("small", item.label), el(item.role === "assistant" ? "div" : "p", "", "message-copy"));
@@ -798,6 +802,11 @@ async function refresh() {
 }
 document.querySelectorAll("[data-close]").forEach(button => button.addEventListener("click", () => $(`#${button.dataset.close}`).close()));
 $("#session-search").addEventListener("input", renderSidebar);
+const syncControlHover = event => transcript.classList.toggle("control-held", event.ctrlKey);
+transcript.addEventListener("pointermove", syncControlHover, { passive: true });
+document.addEventListener("keydown", syncControlHover);
+document.addEventListener("keyup", syncControlHover);
+window.addEventListener("blur", () => transcript.classList.remove("control-held"));
 $("#host-picker").addEventListener("change", event => {
   hostView = event.target.value;
   $("#new-session").disabled = hostView !== "" && hostView !== "*";
