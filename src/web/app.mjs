@@ -49,9 +49,18 @@ try {
   if (browserStorage.getItem(sessionViewKey) === "status") sessionView = "status";
   for (const [id, messageId] of JSON.parse(browserStorage.getItem(seenAttentionKey) || "[]")) seenAttention.set(id, messageId);
 } catch {}
+function clearStreamWarning() {
+  if (streamWarning && $("#notice").textContent === streamWarning) notice();
+  streamWarning = "";
+}
+function syncHistoryStream() {
+  const selected = ready && paneActive && !document.hidden ? localSession() : null;
+  historyStream.sync(selected);
+  if (!selected) clearStreamWarning();
+}
 function openControls() {
   const id = localSession()?.id;
-  historyStream.sync(document.hidden || !paneActive ? null : localSession());
+  syncHistoryStream();
   if (!id || !paneActive) return;
   void controls.observe().catch(error => { if (session()?.id === id) notice(error.message); });
 }
@@ -375,7 +384,7 @@ function thumbnail(file) {
 }
 function renderDetail() {
   controls.sync(directSessionId);
-  historyStream.sync(ready && !document.hidden ? localSession() : null);
+  syncHistoryStream();
   if (composerRecipient !== recipientKey()) {
     composerRecipient = recipientKey(); $("#message").value = drafts.get(composerRecipient) ?? "";
     renderAttachmentList();
@@ -764,8 +773,7 @@ $("#toggle-sessions").addEventListener("click", () => showSessionSidebar(!docume
 $("#close-sessions").addEventListener("click", () => { showSessionSidebar(false); $("#toggle-sessions").focus(); });
 const historyStream = initHistoryStream({ onPage(identity, page) {
   if (`${session()?.id}:${session()?.cwd}` !== identity) return;
-  if (streamWarning && $("#notice").textContent === streamWarning) notice();
-  streamWarning = "";
+  clearStreamWarning();
   void loadHistory(false, page);
 }, onError: message => { streamWarning = message; notice(message); } });
 const controls = initTerminal({ api, selected: localSession, onChange: renderDetail, onProgress: renderSessionStatus, onView: renderNativeInput, onActivity: () => {
@@ -1068,7 +1076,7 @@ setInterval(() => {
   if (!historyStream.live()) void loadHistory();
 }, 1000);
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) { historyStream.sync(null); if (!sending) controls.disconnect(); }
+  if (document.hidden) { syncHistoryStream(); if (!sending) controls.disconnect(); }
   else if (session()) openControls();
 });
 if (embedded) {
@@ -1093,7 +1101,7 @@ if (embedded) {
     if (event.data?.type !== "waga:window-active") return;
     paneActive = event.data.active === true;
     if (paneActive) openControls();
-    else { historyStream.sync(null); if (!sending) controls.disconnect(); }
+    else { syncHistoryStream(); if (!sending) controls.disconnect(); }
   });
   if (creationPane) $("#create-dialog").addEventListener("close", () => {
     if (!paneCreated && !createOperationId) notifyDesktop("waga:close-creator");
