@@ -10,7 +10,7 @@ const aliases = new Map([
 const hooks = registerHooks({ resolve(specifier, context, next) {
   return aliases.has(specifier) ? { url: aliases.get(specifier), shortCircuit: true } : next(specifier, context);
 } });
-const { initTerminal, nativeProgress } = await import('../src/web/terminal.mjs');
+const { initTerminal, nativeProgress, nativeCodexGoalNotice } = await import('../src/web/terminal.mjs');
 hooks.deregister();
 
 function fixture(t, api = () => new Promise(() => {})) {
@@ -63,6 +63,15 @@ test('native progress uses only the status row, excluding response text and nati
   }
   assert.equal(nativeProgress(['› Explain Working (45s • esc to interrupt)', 'A completed response']), '');
   assert.equal(nativeProgress(['› Ask Codex to do anything']), '');
+});
+
+test('the latest Codex goal clear notice survives wrapping in the native screen', () => {
+  const noGoal = ['• No goal to clear This thread does', 'not currently have a goal.'];
+  const output = 'No goal to clear This thread does not currently have a goal.';
+  assert.equal(nativeCodexGoalNotice(noGoal), output);
+  assert.equal(nativeCodexGoalNotice(['• Goal cleared', '', ...noGoal]), output);
+  assert.equal(nativeCodexGoalNotice([...noGoal, '', '• Goal cleared']), 'Goal cleared');
+  assert.equal(nativeCodexGoalNotice(['• No goal to clear is documentation.', '› Goal cleared']), '');
 });
 
 // Browsing transport availability must not be reported as a failed user instruction.

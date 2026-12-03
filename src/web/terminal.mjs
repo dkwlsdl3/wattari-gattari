@@ -7,7 +7,7 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
   const status = document.querySelector("#input-status");
   let socket, terminal, generation = 0, target = "", connecting, resolveReady, rejectReady, readyTimer, screenTimer;
   let observing = false, inputId = 0, lastInput = Promise.resolve(), pending = new Map();
-  let question = null, answered = "", connected = false, progress = "";
+  let question = null, answered = "", connected = false, progress = "", goalNotice = "";
   let hasFrame = false, composingPaste = false;
   let theme = { background: "#11181d", foreground: "#e1e8ed" };
   let font;
@@ -20,7 +20,12 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
     terminal.options.disableStdin = !writable;
     terminal.textarea.tabIndex = writable ? 0 : -1;
   }
-  const setProgress = value => { if (value !== progress) { progress = value; onProgress(); } };
+  function setStatus(nextProgress, nextGoalNotice = "") {
+    if (nextProgress === progress && nextGoalNotice === goalNotice) return;
+    progress = nextProgress;
+    goalNotice = nextGoalNotice;
+    onProgress();
+  }
   const notify = message => { status.textContent = message; onChange(); };
   const lines = () => Array.from({ length: terminal.rows }, (_, i) => terminal.buffer.active.getLine(terminal.buffer.active.viewportY + i)?.translateToString(true) ?? "");
   function release(error) {
@@ -31,7 +36,7 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
     socket?.close(); socket = null; terminal?.dispose(); terminal = null;
     for (const { reject, timer } of pending.values()) { clearTimeout(timer); reject(error ?? new Error("입력 연결이 종료됐습니다. 전송 여부를 확인해 주세요.")); }
     pending.clear(); lastInput = Promise.resolve();
-    setProgress("");
+    setStatus("");
     host.replaceChildren(); panel.hidden = true; question = null; answered = ""; hasFrame = false;
     onView();
   }
@@ -86,7 +91,7 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
       connected = true; clearTimeout(readyTimer); resolveReady?.(true); resolveReady = rejectReady = null;
       notify(next ? "승인 요청에 응답해 주세요." : "");
     }
-    setProgress(next ? "" : nativeProgress(screen));
+    setStatus(next ? "" : nativeProgress(screen), session.provider === "codex" ? nativeCodexGoalNotice(screen) : "");
     onActivity();
   }
   async function open({ observe = false } = {}) {
@@ -141,6 +146,7 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
     return connecting;
   }
   return { open, disconnect: () => { release(); target = ""; }, observe: () => open({ observe: true }), progress: () => progress,
+    goalNotice: () => goalNotice,
     setTheme(colors) { theme = colors; if (terminal) terminal.options.theme = colors; },
     setFont(options) {
       font = options;
@@ -169,6 +175,25 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
     await input("\r", undefined, ws, recorded ?? undefined);
     notify(""); return true;
   } };
+}
+
+// Codex renders both /goal clear outcomes in the TUI without adding a thread
+// item. Match the observed notice text on the ANSI-decoded screen.
+export function nativeCodexGoalNotice(screen) {
+  const cleared = "• Goal cleared";
+  const noGoalNotice = "No goal to clear This thread does not currently have a goal.";
+  const noGoal = `• ${noGoalNotice}`;
+  const heading = "• No goal to clear";
+  for (let index = screen.length - 1; index >= 0; index--) {
+    let text = screen[index].trimEnd();
+    if (text === cleared) return "Goal cleared";
+    if (text !== heading && !text.startsWith(`${heading} `)) continue;
+    for (let next = index + 1; next < screen.length && text.length < noGoal.length && noGoal.startsWith(text); next++) {
+      text += ` ${screen[next].trim()}`;
+    }
+    if (text === noGoal) return noGoalNotice;
+  }
+  return "";
 }
 
 // Extract only the native status row confirmed by the Codex screen fixture.

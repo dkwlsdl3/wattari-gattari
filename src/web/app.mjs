@@ -297,6 +297,7 @@ function elapsedLabel(seconds) {
 }
 function renderSessionStatus() {
   const selected = session(), status = $("#session-status");
+  const goalStatus = $("#native-goal-status"), goalNotice = selected ? controls.goalNotice() : "";
   const progress = controls.progress();
   const state = progress ? "working" : selected?.status ?? "unavailable";
   let label = selected ? progress || nativeStates[state] || "상태 미확인" : "";
@@ -308,8 +309,10 @@ function renderSessionStatus() {
       if (seconds >= 0) label += ` · ${elapsedLabel(seconds)}`;
     }
   }
-  if (status.textContent === label && status.dataset.state === state) return;
+  if (status.textContent === label && status.dataset.state === state && goalStatus.textContent === goalNotice) return;
   updateConversationEnd(() => {
+    goalStatus.textContent = goalNotice;
+    goalStatus.hidden = !goalNotice;
     status.textContent = label;
     status.dataset.state = state;
     status.hidden = !selected;
