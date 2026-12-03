@@ -85,6 +85,7 @@ main:has(#review-panel:not([hidden])){grid-template-columns:minmax(245px,1fr) mi
 .window-pane .session-actions{max-width:100%;flex-wrap:wrap}
 .window-pane #review-panel{position:absolute;right:0;top:0;bottom:0;width:min(360px,100%);z-index:4}
 .window-pane .messages{padding:12px}
+.window-pane #pinned-input{inset-inline:12px}
 .window-pane #query-form{padding:10px 12px;background:transparent}
 .window-pane #notice{padding:8px 12px}
 .review-card{margin:0 0 14px;padding:0 0 14px;border-bottom:1px solid var(--line)}
@@ -95,6 +96,9 @@ main:has(#review-panel:not([hidden])){grid-template-columns:minmax(245px,1fr) mi
 #detail{display:flex;flex-direction:column;flex:1;min-height:0}
 .conversation-viewport{display:flex;flex:1;position:relative;min-height:90px}
 .messages{flex:1;min-width:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:28px max(24px,calc((100% - 860px)/2)) 24px}
+#pinned-input{position:absolute;z-index:1;top:0;inset-inline:max(16px,calc((100% - 860px)/2));max-height:min(9rem,45%);overflow:auto;padding:8px 12px;background:var(--panel);border:1px solid var(--line);border-radius:0 0 10px 10px;box-shadow:0 5px 15px #0004}
+#pinned-input small{display:block;color:var(--muted);font-size:11px;margin-bottom:3px}
+#pinned-input p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--chat-size,14px);letter-spacing:var(--chat-letter-spacing,0px);line-height:1.55}
 .bubble{margin:0 0 23px;font-size:var(--chat-size,15px);letter-spacing:var(--chat-letter-spacing,0px);line-height:1.75;overflow-wrap:anywhere;max-width:100%}
 .bubble>small{display:block;font-size:11px;color:var(--muted);margin-bottom:8px}.bubble p{white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
 .bubble.user{color:var(--text);background:color-mix(in srgb,var(--accent) 10%,var(--bg));border:1px solid var(--line);border-radius:14px 14px 3px 14px;padding:14px 18px;margin-left:auto;max-width:88%}

@@ -11,6 +11,8 @@ import { api } from "./api.mjs";
 const $ = selector => document.querySelector(selector);
 const messageViewport = $("#messages"), latestMessages = $("#latest-messages");
 const transcript = $("#transcript");
+const pinnedInput = $("#pinned-input"), pinnedInputText = pinnedInput.querySelector("p");
+let latestUserBubble;
 let followingLatest = true;
 const embedded = location.pathname === "/pane" && window.parent !== window;
 const paneSession = embedded ? new URLSearchParams(location.search).get("session") : null;
@@ -281,9 +283,14 @@ function render() { renderSidebar(); renderDetail(); }
 function nearLatest() {
   return messageViewport.scrollHeight - messageViewport.scrollTop - messageViewport.clientHeight <= 24;
 }
+function updatePinnedInput() {
+  pinnedInput.hidden = !latestUserBubble
+    || latestUserBubble.getBoundingClientRect().bottom > messageViewport.getBoundingClientRect().top;
+}
 function updateLatestButton() {
   followingLatest = !anchoredHistory && nearLatest();
   latestMessages.hidden = followingLatest;
+  updatePinnedInput();
 }
 function keepLatestInView() {
   if (followingLatest && !anchoredHistory) messageViewport.scrollTop = messageViewport.scrollHeight;
@@ -624,6 +631,13 @@ function renderConversation() {
   const retained = new Set(ordered);
   for (const child of [...transcript.children]) if (!retained.has(child)) child.remove();
   for (const [index, node] of ordered.entries()) if (transcript.children[index] !== node) transcript.insertBefore(node, transcript.children[index] || null);
+  const lastInput = anchored ? undefined : ordered.findLast(node => node.matches(".bubble.user"));
+  const lastInputText = lastInput?.querySelector(".message-copy").textContent ?? "";
+  if (lastInput !== latestUserBubble || pinnedInputText.textContent !== lastInputText) {
+    latestUserBubble = lastInput;
+    pinnedInputText.textContent = lastInputText;
+    pinnedInput.scrollTop = 0;
+  }
   messages.scrollTop = changed && scrollPositions.has(identity) ? scrollPositions.get(identity) : follow ? messages.scrollHeight : scrollTop;
   updateLatestButton();
   focusAttention();
@@ -881,7 +895,12 @@ messageViewport.addEventListener("scroll", () => {
   while (scrollPositions.size > 20) scrollPositions.delete(scrollPositions.keys().next().value);
   if (messageViewport.scrollTop < 80) void loadHistory(true);
 });
-new ResizeObserver(keepLatestInView).observe(messageViewport);
+const conversationResize = new ResizeObserver(entries => {
+  if (entries.some(entry => entry.target === messageViewport)) keepLatestInView();
+  else updatePinnedInput();
+});
+conversationResize.observe(messageViewport);
+conversationResize.observe(transcript);
 latestMessages.onclick = () => {
   if (anchoredHistory) {
     anchoredHistory = undefined;

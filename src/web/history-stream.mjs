@@ -1,26 +1,32 @@
 import { mergeMessages } from "./conversation.mjs";
 
-// The SSE event is the current tail page. Fill any gap before joining it to the loaded history.
+// Recover the last user input on first load and fill gaps in later tail updates.
 export async function mergeLatestHistory(history, latest, readOlder) {
   const pages = [latest.messages];
   let nextCursor = latest.nextCursor, skipped = latest.skipped;
-  if (!history.loaded) return { messages: mergeMessages(...pages), nextCursor, skipped };
 
-  const known = new Set(history.messages.map(row => row.id));
+  const known = history.loaded && new Set(history.messages.map(row => row.id));
   // A Claude tool result can reference a much older tool call without proving adjacency.
-  const overlaps = rows => rows.some(row => (row.role !== "activity" || row.tool) && known.has(row.id));
+  const covered = rows => history.loaded
+    ? rows.some(row => (row.role !== "activity" || row.tool) && known.has(row.id))
+    : rows.some(row => row.role === "user");
   const cursors = new Set();
-  let joined = overlaps(latest.messages);
+  let joined = covered(latest.messages);
   while (!joined && nextCursor && cursors.size < 8 && !cursors.has(nextCursor)) {
-    cursors.add(nextCursor);
-    const page = await readOlder(nextCursor);
+    let page;
+    try { page = await readOlder(nextCursor); }
+    catch (error) {
+      if (history.loaded) throw error;
+      break;
+    }
     if (!page) return;
+    cursors.add(nextCursor);
     pages.unshift(page.messages);
     nextCursor = page.nextCursor;
     skipped ||= page.skipped;
-    joined = overlaps(page.messages);
+    joined = covered(page.messages);
   }
-  if (joined) return { messages: mergeMessages(history.messages, ...pages), nextCursor: history.nextCursor, skipped };
+  if (joined && history.loaded) return { messages: mergeMessages(history.messages, ...pages), nextCursor: history.nextCursor, skipped };
   // Keep a contiguous window on a long gap. Its cursor still lets the user read further back.
   if (cursors.has(nextCursor)) return { messages: mergeMessages(...pages), nextCursor: null, skipped: true };
   return { messages: mergeMessages(...pages), nextCursor, skipped };
