@@ -45,8 +45,9 @@
             <div id="transcript" role="log" aria-label="대화 내역"></div>
             <p id="native-goal-status" class="conversation-status" role="status" hidden></p>
             <p id="session-status" class="conversation-status" role="status" hidden></p>
-            <section id="native-fallback" aria-label="추가 터미널 입력" hidden inert>
-              <p class="muted native-input-hint">세션에서 추가 입력을 기다리고 있습니다.</p>
+            <button id="native-output-toggle" type="button" aria-controls="native-fallback" aria-expanded="false" hidden>터미널 출력</button>
+            <section id="native-fallback" aria-label="네이티브 터미널" hidden inert>
+              <p id="native-input-hint" class="muted native-input-hint" hidden>세션에서 추가 입력을 기다리고 있습니다.</p>
               <div id="terminal-viewport" tabindex="0" aria-label="터미널 화면 스크롤"><div id="terminal-screen"></div></div>
             </section>
           </div>
