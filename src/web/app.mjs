@@ -37,12 +37,12 @@ let directSessionId = paneSession ?? "", composerRecipient = "", composerSession
 let browserStorage; try { browserStorage = localStorage; } catch {}
 const histories = new Map(), drafts = new DraftStore(browserStorage);
 const serverDrafts = new ServerDraftStore({
-  read: id => api(`sessions/${encodeURIComponent(id)}/draft`),
-  write: (id, revision, text) => uploadFile(`/api/sessions/${encodeURIComponent(id)}/draft`, new Blob([text]), {
+  read: id => api(draftRoute(id)),
+  write: (id, revision, text) => uploadFile(`/api/${draftRoute(id)}`, new Blob([text]), {
     "X-Waga-Draft-Revision": revision,
   }),
   changed(id, restored) {
-    if (localSession()?.id !== id) return;
+    if (inputSession()?.id !== id) return;
     if (restored) {
       $("#message").value = serverDrafts.get(id);
       resizeComposer();
@@ -80,7 +80,7 @@ function syncHistoryStream() {
   if (!selected) clearStreamWarning();
 }
 function openControls() {
-  const id = localSession()?.id;
+  const id = inputSession()?.id;
   syncHistoryStream();
   if (!id || !paneActive) return;
   void controls.observe().catch(error => { if (session()?.id === id) notice(error.message); });
@@ -275,9 +275,15 @@ const findSession = id => sessions.find(row => row.id === id)
   ?? remoteHosts.flatMap(host => host.sessions).find(row => row.id === id);
 const session = () => findSession(directSessionId);
 const localSession = () => session()?.hostId ? null : session();
+const inputSession = () => session()?.canControl ? session() : null;
 const sessionRoute = row => row.hostId
   ? `hosts/${encodeURIComponent(row.hostId)}/sessions/${encodeURIComponent(row.nativeSessionId)}`
   : `sessions/${encodeURIComponent(row.id)}`;
+function draftRoute(id) {
+  const selected = findSession(id);
+  if (!selected) throw new Error("초안 대상 세션의 연결을 확인해 주세요.");
+  return `${sessionRoute(selected)}/draft`;
+}
 const activeKey = () => `direct:${directSessionId}`;
 const recipientKey = () => `${activeKey()}:${directSessionId || "unassigned"}`;
 function resizeComposer() {
@@ -387,7 +393,7 @@ function renderAttachment() {
     button.disabled = sending || (Boolean(uploading) && button.classList.contains("attachment-thumbnail"));
   }
   status.textContent = uploading === key ? "파일 저장 중…" : attachmentFeedback?.key === key ? attachmentFeedback.message
-    : serverDrafts.status(localSession()?.id) || (text.length > inlineMessageLimit ? "긴 입력은 TXT 파일에 저장해 전송합니다." : "");
+    : serverDrafts.status(inputSession()?.id) || (text.length > inlineMessageLimit ? "긴 입력은 TXT 파일에 저장해 전송합니다." : "");
   status.hidden = !status.textContent;
 }
 function renderAttachmentList() {
@@ -454,7 +460,7 @@ function renderMessagePreviews(message, links) {
   message.before(previews);
 }
 function renderDetail() {
-  controls.sync(directSessionId);
+  controls.sync(inputSession()?.id ?? "");
   syncHistoryStream();
   const recipientChanged = composerRecipient !== recipientKey();
   if (recipientChanged) {
@@ -462,14 +468,14 @@ function renderDetail() {
     composerRecipient = recipientKey();
     renderAttachmentList();
   }
-  const draftSession = localSession()?.id;
+  const draftSession = inputSession()?.id;
   const draftChanged = composerSession !== draftSession;
   if (draftChanged) {
     composerSession = draftSession;
     $("#message").value = draftSession ? serverDrafts.load(draftSession, drafts.get(composerRecipient) ?? "") : "";
   }
-  $("#message").disabled = !localSession();
-  $("#query-form").hidden = Boolean(session()?.hostId);
+  $("#message").disabled = !draftSession;
+  $("#query-form").hidden = Boolean(session()?.hostId && !draftSession);
   renderAttachment();
   $("#detail").hidden = false; $("#node-title").textContent = session()?.name ?? "세션 대화";
   if (draftChanged) resizeComposer();
@@ -780,6 +786,7 @@ async function refreshHosts() {
   refreshingHosts = true;
   try {
     const { local, hosts } = await api("hosts");
+    const previousInput = inputSession()?.id;
     remoteHosts = hosts;
     const picker = $("#host-picker");
     const options = [["", `이 PC · ${local.name}`], ["*", "전체 PC"], ...hosts.map(host => [host.id, host.name])];
@@ -795,7 +802,10 @@ async function refreshHosts() {
       ? `${host.name} · 마지막 확인 ${new Date(host.updatedAt).toLocaleTimeString("ko-KR")}` : `${host.name} · 조회 불가`).join(" · ");
     status.hidden = !status.textContent;
     render();
-    if (session()?.hostId) void loadHistory();
+    if (session()?.hostId) {
+      if (inputSession()?.id !== previousInput) openControls();
+      void loadHistory();
+    }
   } catch (error) {
     if (hostView) notice(`PC 조회 실패: ${error.message}`);
   } finally { refreshingHosts = false; }
@@ -907,7 +917,8 @@ const historyStream = initHistoryStream({ onPage(identity, page) {
   clearStreamWarning();
   void loadHistory(false, page);
 }, onError: message => { streamWarning = message; notice(message); } });
-const controls = initTerminal({ api, selected: localSession, onChange: renderDetail, onGoalNotice: renderSessionStatus, onView: renderNativeInput, onActivity: () => {
+const controls = initTerminal({ api, selected: inputSession, route: row => `${sessionRoute(row)}/terminal`,
+  onChange: renderDetail, onGoalNotice: renderSessionStatus, onView: renderNativeInput, onActivity: () => {
   if (!document.hidden && !historyStream.live() && !activityTimer) activityTimer = setTimeout(() => { activityTimer = null; if (!document.hidden && !historyStream.live()) void loadHistory(); }, 250);
 } });
 $("#connect-session").addEventListener("click", async () => {
@@ -1115,9 +1126,10 @@ async function uploadAttachment(file, id) {
   const result = await uploadFile(`/api/sessions/${encodeURIComponent(id)}/attachments?${new URLSearchParams({ name: file.name })}`, file);
   return { name: file.name, path: result.path, preview: result.preview };
 }
-async function prepareMessage(message) {
+async function prepareMessage(message, selected) {
   if (message.length <= inlineMessageLimit) return message;
-  const { deliveryText } = await uploadFile("/api/message-file", new Blob([message]));
+  const route = selected?.hostId ? `/api/${sessionRoute(selected)}/message-file` : "/api/message-file";
+  const { deliveryText } = await uploadFile(route, new Blob([message]));
   return deliveryText;
 }
 async function saveAttachments(files, target) {
@@ -1160,17 +1172,17 @@ $("#attachment-file").onchange = event => {
 };
 $("#message").addEventListener("paste", event => {
   const files = [...(event.clipboardData?.files ?? [])].filter(file => file.type.startsWith("image/"));
-  if (files.length && session() && !uploading && !sending) {
+  if (files.length && localSession() && !uploading && !sending) {
     event.preventDefault();
     void saveAttachments(files, attachmentTarget());
   }
 });
 $("#query-form").addEventListener("dragover", event => {
-  if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+  if (localSession() && event.dataTransfer.types.includes("Files")) event.preventDefault();
 });
 $("#query-form").addEventListener("drop", event => {
   const files = [...event.dataTransfer.files];
-  if (!files.length) return;
+  if (!files.length || !localSession()) return;
   event.preventDefault();
   void saveAttachments(files, attachmentTarget());
 });
@@ -1181,9 +1193,9 @@ window.addEventListener("storage", event => {
 });
 $("#message").addEventListener("input", () => {
   resizeComposer();
-  serverDrafts.set(localSession()?.id, $("#message").value);
+  serverDrafts.set(inputSession()?.id, $("#message").value);
 });
-$("#message").addEventListener("blur", () => { void serverDrafts.flush(localSession()?.id); });
+$("#message").addEventListener("blur", () => { void serverDrafts.flush(inputSession()?.id); });
 window.addEventListener("beforeunload", event => {
   if (!serverDrafts.hasUnsaved()) return;
   event.preventDefault();
@@ -1194,11 +1206,11 @@ $("#message").addEventListener("keydown", event => {
     && !event.defaultPrevented && !event.isComposing
     && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
     && !$("dialog[open]") && !sessionMenu.matches(":popover-open")) {
-    const id = localSession()?.id;
+    const id = inputSession()?.id;
     if (!id) return;
     event.preventDefault();
     void controls.interrupt().catch(error => {
-      if (paneActive && localSession()?.id === id) notice(error.message);
+      if (paneActive && inputSession()?.id === id) notice(error.message);
     });
     return;
   }
@@ -1225,14 +1237,14 @@ $("#query-form").addEventListener("submit", async event => {
   event.preventDefault();
   const input = $("#message"), text = input.value, recipient = recipientKey();
   const files = composerFiles, message = attachmentMessage(text, files);
-  const selected = localSession();
+  const selected = inputSession();
   if (!selected || sending || uploading === recipient || !message) return;
   const attachments = files.filter(file => file.preview).map(file => file.path);
   const { id } = selected;
   sending = true; renderDetail();
   try {
     await controls.sendText(message, attachments.length || message.length > inlineMessageLimit ? async () => {
-      const deliveryText = await prepareMessage(message);
+      const deliveryText = await prepareMessage(message, selected);
       if (!attachments.length) return { deliveryText };
       const registration = await api(`sessions/${encodeURIComponent(id)}/sent-attachments`, {
         id: crypto.randomUUID(), instruction: deliveryText, attachments,

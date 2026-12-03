@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import test from "node:test";
 import { WebSocket } from "ws";
 import { startWebServer } from "../src/web-server.mjs";
+import { openRemoteTerminal } from "../src/web-remote-terminal.mjs";
 
 async function fixture(t, { now = Date.now, terminalFactory } = {}) {
   const sessions = ["claude", "codex"].map(provider => ({ id: `${provider}:proof`, provider, nativeId: "proof", name: "waga-proof-terminal", cwd: "/tmp", status: "needs-input" }));
@@ -38,6 +40,64 @@ async function until(check) {
   const end = Date.now() + 3000;
   while (!check()) { if (Date.now() > end) throw new Error("Timed out waiting for terminal output"); await new Promise(resolve => setTimeout(resolve, 10)); }
 }
+
+test("registered remote web input reaches the owning terminal and acknowledges SSH delivery", async t => {
+  const id = "codex:11111111-1111-4111-8111-111111111111";
+  const row = { id, provider: "codex", nativeId: id.slice(6), name: "waga-proof-remote", cwd: "/tmp", status: "idle" };
+  const host = { id: "work-vm", name: "Work VM", ssh: "user@work-vm", command: "waga" };
+  const relay = new URL("../src/web-remote-terminal.mjs", import.meta.url).href;
+  const childCode = `
+    import { relayNativeTerminal } from ${JSON.stringify(relay)};
+    await relayNativeTerminal({
+      stdin: process.stdin, stdout: process.stdout, target: process.argv[1],
+      open: async () => {
+        let output;
+        return {
+          onSize(cb) { cb({cols:80, rows:24}); },
+          onData(cb) { output = cb; cb("❯ proof"); },
+          onExit() {}, kill() {},
+          async write(data) { output("received " + data); },
+        };
+      },
+    });
+  `;
+  const web = await startWebServer({
+    port: 0,
+    bridge: {
+      discover: async () => ({ sessions: [row], warnings: [] }),
+      connection: async () => assert.fail("remote input must not resolve the matching local session"),
+    },
+    readHosts: () => ({ local: { id: "local", name: "Local" }, hosts: [host] }),
+    remoteQuery: async () => ({ sessions: [row], warnings: [], webHistory: true, webInput: true }),
+    remoteTerminal: (owner, target, options) => {
+      assert.equal(owner.id, host.id);
+      assert.equal(target, id);
+      return openRemoteTerminal(owner, target, { ...options, spawnProcess: (_, args) => {
+        assert.ok(args.includes(host.ssh));
+        return spawn(process.execPath, ["--input-type=module", "-e", childCode, target]);
+      } });
+    },
+  });
+  t.after(() => web.close());
+  const headers = { Origin: web.origin, Cookie: `waga_web=${web.url.split("#")[1]}`, "Content-Type": "application/json" };
+  const hosts = await (await fetch(web.origin + "/api/hosts", { headers })).json();
+  assert.equal(hosts.hosts[0].sessions[0].canControl, true);
+  const route = `/api/hosts/${host.id}/sessions/${encodeURIComponent(id)}/terminal`;
+  const response = await fetch(web.origin + route, { method: "POST", headers, body: "{}" });
+  assert.equal(response.status, 200);
+  const { ticket } = await response.json();
+  const ws = new WebSocket(web.origin.replace("http:", "ws:") + `/api/terminal?ticket=${ticket}`, { headers });
+  t.after(() => ws.terminate());
+  const messages = [];
+  ws.on("message", data => messages.push(JSON.parse(data)));
+  await until(() => messages.some(message => message.type === "ready"));
+  ws.send(JSON.stringify({ type: "input", id: 1, data: "원격 웹 입력\r" }));
+  await until(() => messages.some(message => message.type === "input-result" && message.id === 1));
+  assert.ok(messages.some(message => message.data === "received 원격 웹 입력\r"));
+  const closed = once(ws, "close");
+  ws.close();
+  await closed;
+});
 
 for (const provider of ["claude", "codex"]) test(`${provider} web input uses the exact attached PTY, including permission selections and Korean text`, async t => {
   const f = await fixture(t), { ws, messages } = await f.connect(await f.ticket(`${provider}:proof`));

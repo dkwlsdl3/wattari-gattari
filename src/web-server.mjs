@@ -1,5 +1,4 @@
 import path from "node:path";
-import os from "node:os";
 import { DockOrderStore } from "./dock-order.mjs";
 import { applyOverviewOrder, reconcileOverviewOrder, moveOverviewSession, formatClaudeUsage, formatCodexUsage } from "./overview.mjs";
 import crypto from "node:crypto";
@@ -21,6 +20,10 @@ import { sampleResources } from "./resource-gate.mjs";
 import { ExecutionStore } from "./execution-store.mjs";
 import { WorkflowStore } from "./workflow-store.mjs";
 import { installWebTerminal } from "./web-terminal.mjs";
+import { sharedNativeTerminal } from "./web-native-terminal.mjs";
+import { openRemoteTerminal, uploadRemoteMessage } from "./web-remote-terminal.mjs";
+import { uploadLimit as ATTACHMENT_LIMIT, attachmentDirectory, messageFileName, messageFileIntro, messageFilePrompt, readWebUpload, storeWebUpload } from "./web-upload.mjs";
+import { isNativeSessionId } from "./bridge/session-target.mjs";
 import { historyStreams } from "./history-stream.mjs";
 import { conversationSearch } from "./conversation-search.mjs";
 import { claudeConversationRecord, codexConversationItem, isCodexAnswerPhase } from "./session-history.mjs";
@@ -90,11 +93,7 @@ async function body(request, limit = 64 * 1024) {
   return value;
 }
 
-const ATTACHMENT_LIMIT = 20 * 1024 * 1024;
 const TEXT_PREVIEW_LIMIT = 512 * 1024;
-const messageFileName = "message.txt";
-const messageFileIntro = "아래 TXT 파일의 전체 내용을 제가 보낸 메시지로 읽어 주세요.";
-const messageFilePrompt = file => `${messageFileIntro}\n${file}`;
 const imageTypes = new Map([
   [".png", "image/png"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".webp", "image/webp"],
 ]);
@@ -223,16 +222,10 @@ async function readUpload(request, response, label = "첨부 파일") {
   };
   if (Number(request.headers["content-length"]) > ATTACHMENT_LIMIT) throw tooLarge();
 
-  const pieces = [];
-  let size = 0;
   // An early return from this iterator leaves the socket available for the 413.
-  for await (const piece of request.iterator({ destroyOnReturn: false })) {
-    size += piece.length;
-    if (size > ATTACHMENT_LIMIT) throw tooLarge();
-    pieces.push(piece);
-  }
+  const data = await readWebUpload(request.iterator({ destroyOnReturn: false }), tooLarge);
   if (!request.complete || response.destroyed) throw fail(400, "파일 전송이 중단됐습니다.");
-  return Buffer.concat(pieces, size);
+  return data;
 }
 
 async function saveAttachment(request, response, directory, name) {
@@ -240,17 +233,12 @@ async function saveAttachment(request, response, directory, name) {
     throw fail(400, "올바른 파일 이름이 필요합니다.");
   }
   const data = await readUpload(request, response);
-  await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-  const upload = await fs.mkdtemp(path.join(directory, "upload-"));
-  const filename = path.join(upload, name);
-  try {
-    await fs.writeFile(filename, data, { flag: "wx", mode: 0o600 });
-    if (response.destroyed) throw fail(400, "파일 전송이 중단됐습니다.");
-    return filename;
-  } catch (error) {
-    await fs.rm(upload, { recursive: true, force: true });
-    throw error;
+  const filename = await storeWebUpload(directory, name, data);
+  if (response.destroyed) {
+    await fs.rm(path.dirname(filename), { recursive: true, force: true });
+    throw fail(400, "파일 전송이 중단됐습니다.");
   }
+  return filename;
 }
 
 const workspaceOf = session => path.resolve(session.projectCwd || session.cwd);
@@ -264,8 +252,8 @@ function publicSession(session) {
 // Native providers own sessions and decisions; the web attaches their frontend.
 export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, port = 4317, appearanceStore = new WebAppearanceStore(),
   token = crypto.randomBytes(32).toString("hex"), now = Date.now, settingsStore = new WagaSettingsStore(), workflowStore = new WorkflowStore(), executionStore = new ExecutionStore(), runStore = new RunStore(), workStore = new WorkStore(), orderStore = new DockOrderStore(), launch = launchWorkflow, running = workflowRunning, assistant = new WorkAssistant({ store: workStore }), terminalFactory,
-  readHosts = loadHosts, remoteQuery = queryHost, remoteHistory = queryHostHistory,
-  attachmentsDirectory = path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state"), "wattari-gattari", "attachments") } = {}) {
+  readHosts = loadHosts, remoteQuery = queryHost, remoteHistory = queryHostHistory, remoteTerminal = openRemoteTerminal, remoteMessageFile = uploadRemoteMessage,
+  attachmentsDirectory = attachmentDirectory() } = {}) {
   if (!bridge) throw new TypeError("A session bridge is required");
   const attachmentRoot = path.resolve(attachmentsDirectory);
   const webDrafts = new WebDraftStore(path.join(path.dirname(attachmentRoot), "web-drafts"));
@@ -343,6 +331,25 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
       await Promise.race([globalDock.refresh(first.resolve), first.promise]);
     }
     return globalDock.rows();
+  }
+  async function resolveRemoteSession(hostId, sessionId) {
+    const host = (await connectedHosts()).find(row => !row.local && row.id === hostId);
+    if (!host) throw fail(404, "등록된 PC를 찾을 수 없습니다.");
+    if (!["available", "partial"].includes(host.status)) throw fail(503, "원격 PC의 연결을 확인해 주세요.");
+    if (!host.summary?.sessions.some(row => row.id === sessionId)) throw fail(404, "등록된 PC에서 세션을 찾을 수 없습니다.");
+    return host;
+  }
+  const checkRemoteInput = (host, sessionId) => {
+    if (!host.summary.webInput || !isNativeSessionId(sessionId)) throw fail(409, "이 PC의 Waga는 웹 입력을 지원하지 않습니다.");
+  };
+  async function handleDraft(id, request, response) {
+    if (request.method === "GET") { json(response, 200, webDrafts.read(id)); return; }
+    if (request.method !== "POST") throw fail(405, "허용되지 않은 초안 요청입니다.");
+    const revision = request.headers["x-waga-draft-revision"];
+    if (revision !== "new" && !/^[a-f0-9]{64}$/.test(revision ?? "")) throw fail(400, "초안을 다시 조회해 주세요.");
+    const data = await readUpload(request, response, "초안");
+    if (!isUtf8(data)) throw fail(400, "초안은 UTF-8 텍스트여야 합니다.");
+    json(response, 200, webDrafts.save(id, revision, data));
   }
   const noteAttention = (session, rows) => {
     const latestInput = rows.findLastIndex(row => row.role === "user");
@@ -471,7 +478,8 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
           id: host.id, name: host.name, status: host.status, updatedAt: host.updatedAt,
           sessions: (host.summary?.sessions ?? []).map(session => ({
             ...publicSession(session), id: `${host.id}/${session.id}`, nativeSessionId: session.id, hostId: host.id, hostName: host.name,
-            status: ["available", "partial"].includes(host.status) ? session.status : "unavailable", canControl: false,
+            status: ["available", "partial"].includes(host.status) ? session.status : "unavailable",
+            canControl: ["available", "partial"].includes(host.status) && host.summary.webInput === true && isNativeSessionId(session.id),
             hostReachable: ["available", "partial"].includes(host.status), webHistory: host.summary.webHistory === true,
             canConnect: ["available", "partial"].includes(host.status) && host.summary.openSession === true,
           })),
@@ -500,13 +508,25 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
         if (!page) throw fail(404, "원문에서 메시지를 찾을 수 없습니다. 다시 검색해 주세요.");
         json(response, 200, page); return;
       }
-      const remote = /^\/api\/hosts\/([^/]+)\/sessions\/([^/]+)\/(messages|connection)$/.exec(url.pathname);
+      const remote = /^\/api\/hosts\/([^/]+)\/sessions\/([^/]+)\/(messages|connection|terminal|draft|message-file)$/.exec(url.pathname);
       if (remote) {
         const hostId = decodeURIComponent(remote[1]), sessionId = decodeURIComponent(remote[2]);
-        const host = (await connectedHosts()).find(row => !row.local && row.id === hostId);
-        if (!host) throw fail(404, "등록된 PC를 찾을 수 없습니다.");
-        if (!["available", "partial"].includes(host.status)) throw fail(503, "원격 PC의 연결을 확인해 주세요.");
-        if (!host.summary?.sessions.some(row => row.id === sessionId)) throw fail(404, "등록된 PC에서 세션을 찾을 수 없습니다.");
+        const host = await resolveRemoteSession(hostId, sessionId);
+        const target = `${hostId}/${sessionId}`;
+        if (remote[3] === "draft") {
+          checkRemoteInput(host, sessionId);
+          await handleDraft(target, request, response); return;
+        }
+        if (request.method === "POST" && remote[3] === "terminal") {
+          checkRemoteInput(host, sessionId);
+          const input = await body(request);
+          json(response, 200, terminals.ticket(target, { observe: input.observe === true })); return;
+        }
+        if (request.method === "POST" && remote[3] === "message-file") {
+          checkRemoteInput(host, sessionId);
+          const data = await readUpload(request, response);
+          json(response, 201, await remoteMessageFile(host, data)); return;
+        }
         if (request.method === "POST" && remote[3] === "connection") {
           if (!host.summary.openSession) throw fail(409, "이 PC의 Waga는 세션 직접 연결을 지원하지 않습니다.");
           json(response, 200, remoteCommand(host, { interactive: true, sessionId })); return;
@@ -728,12 +748,7 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
       if (draftMatch && ["GET", "POST"].includes(request.method)) {
         const id = decodeURIComponent(draftMatch[1]);
         if (!(await discover()).sessions.some(row => row.id === id)) throw fail(404, "세션을 찾을 수 없습니다.");
-        if (request.method === "GET") { json(response, 200, webDrafts.read(id)); return; }
-        const revision = request.headers["x-waga-draft-revision"];
-        if (revision !== "new" && !/^[a-f0-9]{64}$/.test(revision ?? "")) throw fail(400, "초안을 다시 조회해 주세요.");
-        const data = await readUpload(request, response, "초안");
-        if (!isUtf8(data)) throw fail(400, "초안은 UTF-8 텍스트여야 합니다.");
-        json(response, 200, webDrafts.save(id, revision, data)); return;
+        await handleDraft(id, request, response); return;
       }
       const sentMatch = /^\/api\/sessions\/([^/]+)\/sent-attachments$/.exec(url.pathname);
       if (request.method === "POST" && sentMatch) {
@@ -950,7 +965,9 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
     }
   });
   const terminals = installWebTerminal(server, {
-    now, terminalFactory,
+    now,
+    terminalFactory: (spec, options) => spec.remoteHost ? remoteTerminal(spec.remoteHost, spec.sessionId, options)
+      : (terminalFactory ?? sharedNativeTerminal)(spec, options),
     beforeSubmit: (id, target, attachment) => (attachment ? sentAttachments : workStore).submitted(id, target),
     afterSubmit: (id, attachment) => {
       if (attachment) { sentAttachments.delivered(id); return; }
@@ -960,7 +977,13 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
     },
     authorize: request => request.headers.host === new URL(origin).host && request.headers.origin === origin
       && authenticated(request),
-    connection: target => bridge.connection(target, { cwd: filterCwd }),
+    connection: async target => {
+      if (!target.includes("/")) return bridge.connection(target, { cwd: filterCwd });
+      const [hostId, sessionId] = target.split("/");
+      const remoteHost = await resolveRemoteSession(hostId, sessionId);
+      checkRemoteInput(remoteHost, sessionId);
+      return { remoteHost, sessionId };
+    },
   });
   await new Promise((resolve, reject) => {
     server.once("error", reject);

@@ -1,4 +1,6 @@
-const COMMANDS = new Set(["update", "host-status", "history", "plan", "run", "serve", "list", "agents", "send", "ask", "result", "open", "overview", "tmux-agents-view", "doctor", "help"]);
+import { isNativeSessionId } from "./bridge/session-target.mjs";
+
+const COMMANDS = new Set(["update", "host-status", "history", "web-terminal", "web-input-file", "plan", "run", "serve", "list", "agents", "send", "ask", "result", "open", "overview", "tmux-agents-view", "doctor", "help"]);
 const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60 * 1_000;
 const DEFAULT_REPLY_TIMEOUT_MS = 3 * 60 * 1_000;
 
@@ -26,6 +28,7 @@ export function parseCliArgs(args) {
     if (arg === "--version" || arg === "-v") { options.command = "version"; commandSeen = true; continue; }
     if (arg === "--json") { options.json = true; continue; }
     if (arg === "--all") { options.all = true; continue; }
+    if (arg === "--observe") { options.observe = true; continue; }
     if (arg === '--async') { options.async = true; continue; }
     if (arg === '--execute') { options.execute = true; continue; }
     if (arg === "--until-idle") { options.untilIdle = true; continue; }
@@ -86,7 +89,11 @@ export function parseCliArgs(args) {
   if (options.resume && options.command !== "run") throw invalid("--resume is only valid for run");
   if (options.execute && options.command !== 'plan') throw invalid('--execute is only valid for plan');
   if (options.cursor && (options.command !== "history" || options.cursor.length > 4096)) throw invalid("--cursor requires history and an opaque cursor of at most 4096 characters");
-  if (options.command === "history") {
+  if (options.observe && options.command !== "web-terminal") throw invalid("--observe requires web-terminal");
+  if (options.command === "web-terminal") {
+    options.target = positional.shift();
+    if (!isNativeSessionId(options.target) || positional.length) throw invalid("web-terminal requires an exact native session ID");
+  } else if (options.command === "history") {
     options.target = positional.shift();
     if (!/^(claude|codex):[^\s\x00-\x1f\x7f]{1,256}$/.test(options.target ?? "") || positional.length) throw invalid("history requires a full provider-prefixed session ID");
   } else if (options.command === 'plan') {

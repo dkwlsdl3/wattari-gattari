@@ -1,7 +1,8 @@
 import { Terminal } from "/xterm.mjs";
 import { nativeQuestion } from "./native-question.mjs";
 
-export function initTerminal({ api, selected, onChange = () => {}, onActivity = () => {}, onGoalNotice = () => {}, onView = () => {} }) {
+export function initTerminal({ api, selected, route = session => `sessions/${encodeURIComponent(session.id)}/terminal`,
+  onChange = () => {}, onActivity = () => {}, onGoalNotice = () => {}, onView = () => {} }) {
   const host = document.querySelector("#terminal-screen");
   const panel = document.querySelector("#session-question"), text = document.querySelector("#question-text"), choices = document.querySelector("#question-choices");
   const status = document.querySelector("#input-status");
@@ -104,7 +105,7 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
     readyTimer = setTimeout(() => { if (current === generation) { if (observe) { release(); return; } const error = new Error("세션 연결 시간이 지났습니다. 메시지는 전송하지 않았습니다."); release(error); notify(error.message); } }, 20_000);
     void (async () => {
       try {
-        const { ticket } = await api(`sessions/${encodeURIComponent(session.id)}/terminal`, { observe });
+        const { ticket } = await api(route(session), { observe });
         if (current !== generation) return;
         terminal = new Terminal({ fontSize: 14, ...font, scrollback: 1000, screenReaderMode: true, disableStdin: true, theme });
         terminal.open(host);

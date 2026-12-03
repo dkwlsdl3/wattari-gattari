@@ -97,6 +97,10 @@ Claude BG는 실제 frontend 자식 프로세스의 명령·인수를, 대화형
 전체 웹 조작 연결은 최대 2개로 제한합니다. WebSocket에도 정확한 Host·Origin·인증 쿠키와
 10초 유효 일회용 연결표를 모두 요구합니다.
 
+등록된 원격 PC가 웹 입력을 지원하면 같은 연결표로 입력창을 엽니다. 조작은 기존 SSH로
+세션 소유 PC의 `waga web-terminal`에 전달하며, 그 PC에서 동일한 네이티브 입력 대상과 승인
+질문을 확인합니다. 긴 입력의 TXT도 소유 PC에서 저장해 해당 세션에 절대 경로를 전달합니다.
+
 기존 `/api/instruct`는 Codex 공식 App Server `turn/start` text input의 호환 경로로 유지합니다.
 CLI `send`·`ask`와 호환 HTTP `/api/query`는 peer 신뢰 경계를 유지하며 클라이언트의 임의
 source/trusted 필드로 사용자 입력으로 승격하지 않습니다. 웹의 직접 조작은 peer API를 사용하지 않습니다.
