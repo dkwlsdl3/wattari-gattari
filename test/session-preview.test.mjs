@@ -362,6 +362,8 @@ test("Claude history includes a human prompt consumed during a turn and its publ
     { sessionId: session.sessionId, type: "assistant", uuid: "reply", message: {
       content: [{ type: "text", text: "I will use the current file." }],
     } },
+    { sessionId: session.sessionId, type: "user", uuid: "resume-summary", isCompactSummary: true, isVisibleInTranscriptOnly: true,
+      message: { role: "user", content: "This session is being continued from a previous conversation." } },
   ].map(row => JSON.stringify(row)).join("\n") + "\n");
   assert.equal((await readClaudePreview(session, setup)).input, pending.attachment.prompt);
   for (const activities of [false, true]) {

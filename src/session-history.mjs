@@ -11,7 +11,7 @@ export function claudeHumanInput(row) {
   const { attachment } = row;
   if (row.type === "attachment" && attachment?.type === "queued_command"
     && attachment.commandMode === "prompt" && attachment.origin?.kind === "human") return attachment.prompt;
-  if (row.type !== "user" || row.toolUseResult || (row.origin && row.origin.kind !== "human")) return null;
+  if (row.type !== "user" || row.isCompactSummary === true || row.toolUseResult || (row.origin && row.origin.kind !== "human")) return null;
   const content = row.message?.content;
   return Array.isArray(content) && content.some(block => block?.type === "tool_result") ? null : content;
 }
