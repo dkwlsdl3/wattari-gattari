@@ -23,6 +23,12 @@ its headless package 6.0.0, FitAddon 0.11.0, and node-pty 1.1.0:
 - https://github.com/microsoft/node-pty — Copyright (c) Microsoft Corporation, MIT License
 - Full license texts are included in the installed packages.
 
+The web workspace nebula uses the GalaxyJS 3.4.0 browser distribution:
+
+- https://github.com/Edwson/GalaxyJS/releases/tag/v3.4.0
+- Copyright (c) 2024 GalaxyJS Team
+- MIT License (included in `src/web/vendor/galaxy-LICENSE.txt`)
+
 The web conversation uses markdown-it 15.0.3 and Highlight.js browser assets 11.12.0:
 
 - https://github.com/markdown-it/markdown-it — MIT License

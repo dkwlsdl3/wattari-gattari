@@ -8,8 +8,8 @@
   <link rel="stylesheet" href="/desktop.css">
   <script type="module" src="/desktop.mjs"></script>
 </head>
-<body class="desktop-page" data-wallpaper="milky-way" data-motion="true">
-  <div class="desktop-wallpaper" aria-hidden="true"></div>
+<body class="desktop-page" data-wallpaper="nebula" data-motion="true">
+  <div class="desktop-wallpaper" aria-hidden="true"><div id="nebula-surface"></div></div>
   <section id="needs-input-strip" aria-label="입력 대기 세션" hidden>
     <strong id="needs-input-count" role="status"></strong>
     <kbd>Alt+I</kbd>
@@ -62,6 +62,7 @@
       </div>
       <label for="wallpaper">배경화면</label>
       <select id="wallpaper">
+        <option value="nebula">성운</option>
         <option value="milky-way">은하수</option>
         <option value="night">별이 빛나는 밤</option>
         <option value="plain">단색</option>

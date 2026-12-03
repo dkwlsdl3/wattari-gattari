@@ -11,9 +11,10 @@ const controller = attachDesktop(wm, surface, { keyboard: { historyShortcuts: fa
 const creator = "new-session";
 const layoutKey = "waga:desktop-windows";
 const frames = new Map();
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 let sessions = new Map(), localRows = [], remoteRows = [];
 let refreshing = false, pickerMode = "sessions", pickerSelection = null, alertKey = "";
-let appearance = { wallpaper: "milky-way", motion: true };
+let appearance = { wallpaper: "nebula", motion: true }, nebula;
 
 function button(label, action) {
   const item = document.createElement("button");
@@ -341,9 +342,38 @@ async function refreshSessions() {
   } finally { refreshing = false; }
 }
 
+function nebulaMotionEnabled() {
+  return document.body.dataset.wallpaper === "nebula" && document.body.dataset.motion === "true" && !reducedMotion.matches;
+}
+
+function syncNebula() {
+  if (!nebulaMotionEnabled()) {
+    nebula?.destroy();
+    nebula = undefined;
+    return;
+  }
+  if (nebula) {
+    if (document.hidden) nebula.pause();
+    else nebula.resume();
+    return;
+  }
+  if (document.hidden) return;
+  void import("/galaxy-3.4.0.min.js").then(() => {
+    if (!nebula && nebulaMotionEnabled() && !document.hidden) {
+      nebula = globalThis.Galaxy.create("nebula", $("#nebula-surface"), {
+        speed: 0.55, count: 6, background: "#080b19",
+        colors: ["#5647a0", "#70428f", "#344b84", "#49377e"],
+      });
+    }
+  }).catch(() => { /* The CSS background is also the static fallback. */ });
+}
+
+reducedMotion.addEventListener("change", syncNebula);
+document.addEventListener("visibilitychange", syncNebula);
 function showWallpaper(wallpaper, motion) {
   document.body.dataset.wallpaper = wallpaper;
   document.body.dataset.motion = String(motion);
+  syncNebula();
 }
 
 function previewWallpaper() {
