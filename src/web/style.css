@@ -271,4 +271,10 @@ dialog input,dialog textarea,dialog select{width:100%}.actions{display:flex;just
 .font-fields{margin-bottom:7px;padding:4px 10px 8px}
 .font-metrics{margin-top:6px}
 dialog{padding:18px}}
+@media(max-height:300px){
+  #detail:has(#session-question:not([hidden])) .conversation-viewport{min-height:0;overflow:clip}
+  #query-form,.window-pane #query-form{padding-block:4px}
+  .composer{padding:4px}
+  #session-question{min-height:56px;padding:8px 12px}
+}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}

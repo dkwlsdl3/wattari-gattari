@@ -41,13 +41,11 @@ test("fills a tail-page gap even when the tail updates an older tool call", asyn
   assert.equal(result.nextCursor, history.nextCursor);
 });
 
-test("initial history includes the latest user input when the tail contains only the reply", async () => {
-  const user = { id: "prompt", role: "user", text: "질문" };
+test("initial history shows the latest page and leaves older messages available", async () => {
   const answer = { id: "answer", role: "assistant", text: "긴 응답" };
-  const result = await mergeLatestHistory({ messages: [] }, { messages: [answer], nextCursor: "before-answer" }, async cursor => {
-    assert.equal(cursor, "before-answer");
-    return { messages: [user], nextCursor: "before-prompt" };
+  const firstPage = { messages: [answer], nextCursor: "before-answer" };
+  const result = await mergeLatestHistory({ messages: [] }, firstPage, async () => {
+    assert.fail("opening the latest page must not wait for older conversation pages");
   });
-  assert.deepEqual(result.messages, [user, answer]);
-  assert.equal(result.nextCursor, "before-prompt");
+  assert.deepEqual(result, firstPage);
 });

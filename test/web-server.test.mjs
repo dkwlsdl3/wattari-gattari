@@ -887,6 +887,8 @@ test("web global sessions keep the owning PC even when native IDs and names matc
     },
     remoteHistory: async (host, nativeId, options) => {
       calls.push([host.id, nativeId, options.cursor]);
+      if (options.cursor === "before-tools") return { sessionId:nativeId, nextCursor:"before-output", messages:[message] };
+      if (options.cursor === "before-output") return { sessionId:nativeId, nextCursor:null, messages:[{ id:"prompt", role:"user", text:"Current PC prompt" }] };
       return { sessionId:nativeId, nextCursor:null, messages:[message] };
     },
   });
@@ -901,6 +903,8 @@ test("web global sessions keep the owning PC even when native IDs and names matc
   const history = await (await f.get(`${route("current")}/messages?cursor=opaque`)).json();
   assert.deepEqual(history.messages, [message]);
   assert.deepEqual(calls, [["current", session.id, "opaque"]]);
+  const input = await (await f.get(`${route("current")}/messages?cursor=before-tools&inputOnly=1`)).json();
+  assert.deepEqual(input, { input:"Current PC prompt" });
   const spec = await (await f.post(`${route("current")}/connection`, {})).json();
   assert.equal(spec.command, "ssh");
   assert.ok(spec.args.includes(current.ssh));

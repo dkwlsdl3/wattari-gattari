@@ -292,8 +292,9 @@ function nearLatest() {
   return messageViewport.scrollHeight - messageViewport.scrollTop - messageViewport.clientHeight <= 24;
 }
 function updatePinnedInput() {
-  pinnedInput.hidden = !latestUserBubble
-    || latestUserBubble.getBoundingClientRect().bottom > messageViewport.getBoundingClientRect().top;
+  const bubble = latestUserBubble?.getBoundingClientRect();
+  const viewport = messageViewport.getBoundingClientRect();
+  pinnedInput.hidden = !pinnedInputText.textContent || Boolean(bubble && bubble.bottom > viewport.top && bubble.top < viewport.bottom);
 }
 function updateLatestButton() {
   followingLatest = !anchoredHistory && nearLatest();
@@ -547,7 +548,8 @@ function renderConversation() {
   const history = anchored ? anchoredHistory : histories.get(identity);
   const items = conversationItems({ history: history?.messages ?? [] });
   renderSessionStatus();
-  const key = JSON.stringify([identity, anchored, history?.nextCursor, history?.loading, selected?.hostId && [selected.webHistory, selected.hostReachable], items]); if (key === previewKey) return;
+  const key = JSON.stringify([identity, anchored, history?.nextCursor, history?.loading, history?.pinnedInput,
+    selected?.hostId && [selected.webHistory, selected.hostReachable], items]); if (key === previewKey) return;
   const scrollTop = messages.scrollTop;
   const changed = identity !== previewIdentity;
   const follow = changed || (!anchored && followingLatest);
@@ -642,7 +644,7 @@ function renderConversation() {
   for (const child of [...transcript.children]) if (!retained.has(child)) child.remove();
   for (const [index, node] of ordered.entries()) if (transcript.children[index] !== node) transcript.insertBefore(node, transcript.children[index] || null);
   const lastInput = anchored ? undefined : ordered.findLast(node => node.matches(".bubble.user"));
-  const lastInputText = lastInput?.querySelector(".message-copy").textContent ?? "";
+  const lastInputText = lastInput?.querySelector(".message-copy").textContent ?? (anchored ? "" : history?.pinnedInput ?? "");
   if (lastInput !== latestUserBubble || pinnedInputText.textContent !== lastInputText) {
     latestUserBubble = lastInput;
     pinnedInputText.textContent = lastInputText;
@@ -651,6 +653,20 @@ function renderConversation() {
   messages.scrollTop = changed && scrollPositions.has(identity) ? scrollPositions.get(identity) : follow ? messages.scrollHeight : scrollTop;
   updateLatestButton();
   focusAttention();
+}
+async function loadPinnedInput(selected, identity, history) {
+  const cursor = history.nextCursor;
+  if (!cursor || history.pinnedInputCursor === cursor || history.messages.some(row => row.role === "user")) return;
+  history.pinnedInputCursor = cursor;
+  const query = new URLSearchParams({ inputOnly: "1" });
+  if (selected.hostId) query.set("cursor", cursor);
+  const route = `${sessionRoute(selected)}/${selected.hostId ? "messages" : "preview"}?${query}`;
+  try {
+    const { input } = await api(route, undefined, { signal: AbortSignal.timeout(10_000) });
+    if (history.pinnedInputCursor !== cursor) return;
+    history.pinnedInput = input;
+    if (`${session()?.id}:${session()?.cwd}` === identity && histories.get(identity) === history) renderConversation();
+  } catch { /* The transcript remains usable if a supplemental lookup expires. */ }
 }
 async function loadHistory(older = false, streamedPage) {
   const selected = session(), identity = selected ? `${selected.id}:${selected.cwd}` : "";
@@ -699,7 +715,10 @@ async function loadHistory(older = false, streamedPage) {
     }
   } finally {
     current.loading = false;
-    if (isCurrent()) renderConversation();
+    if (isCurrent()) {
+      renderConversation();
+      if (!older) void loadPinnedInput(selected, identity, current);
+    }
   }
 }
 

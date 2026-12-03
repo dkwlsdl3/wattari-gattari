@@ -202,7 +202,7 @@ export class CodexProvider {
     return this.#usageCache?.value ?? null;
   }
 
-  async preview(session, { signal } = {}) {
+  async preview(session, { signal, inputOnly = false } = {}) {
     // Unlike session operations, preview must never start a stopped daemon.
     signal?.throwIfAborted();
     const daemon = await this.daemonInfo();
@@ -218,10 +218,10 @@ export class CodexProvider {
         "thread/items/list", { threadId: session.nativeId, limit: 50, sortDirection: "desc" })) {
         for (const { item } of data) {
           if (item?.type === "userMessage" && !result.input) result.input = messageText(item.content) || "[텍스트 없는 입력]";
-          if (item?.type === "agentMessage" && !result.output) result.output = previewText(item.text);
-          if (result.input && result.output) return result;
+          if (!inputOnly && item?.type === "agentMessage" && !result.output) result.output = previewText(item.text);
+          if (result.input && (inputOnly || result.output)) return result;
         }
-        if (++count === 3) { result.limited = true; break; }
+        if (!inputOnly && ++count === 3) { result.limited = true; break; }
       }
       return result;
     } finally { await client.close(); }

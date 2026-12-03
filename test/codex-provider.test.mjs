@@ -78,6 +78,13 @@ test("Codex preview bounds history scans, isolates empty history and closes on p
   const bounded = harness(() => ({ data: [], nextCursor: `page-${++pages}` }));
   assert.deepEqual(await bounded.provider.preview({ nativeId: "t" }), { input: "", output: "", limited: true });
   assert.equal(pages, 3);
+  const input = { type: "userMessage", content: [{ type: "text", text: "도구 실행 전 입력" }] };
+  const olderCursors = ["before-1", "before-2", "before-3", "before-4"];
+  const older = harness((_, { cursor }) => {
+    const nextCursor = olderCursors[olderCursors.indexOf(cursor) + 1];
+    return nextCursor ? { data: [], nextCursor } : { data: [{ item: input }] };
+  });
+  assert.equal((await older.provider.preview({ nativeId: "t" }, { inputOnly: true })).input, "도구 실행 전 입력");
   const empty = harness(() => ({ data: [], nextCursor: null }));
   assert.equal((await empty.provider.preview({ nativeId: "t" })).limited, false);
   const invalid = harness(() => ({ data: "invalid" }));

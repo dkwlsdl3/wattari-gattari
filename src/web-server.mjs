@@ -23,6 +23,7 @@ import { installWebTerminal } from "./web-terminal.mjs";
 import { historyStreams } from "./history-stream.mjs";
 import { conversationSearch } from "./conversation-search.mjs";
 import { claudeConversationRecord, codexConversationItem, isCodexAnswerPhase } from "./session-history.mjs";
+import { previewText } from "./session-preview.mjs";
 import { WagaSettingsStore } from "./waga-settings.mjs";
 import { WebAppearanceStore } from "./web-appearance-store.mjs";
 import { spanChanges } from "./web/executions.mjs";
@@ -363,13 +364,14 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
       .then(value => { requestsSnapshot = { at: now(), value }; return value; }).finally(() => { readingRequests = null; });
     return readingRequests;
   };
-  const preview = async session => {
-    const key = `${session.id}\n${session.cwd}`;
+  const preview = async (session, inputOnly) => {
+    const key = `${session.id}\n${session.cwd}\n${inputOnly}`;
     const existing = previews.get(key);
     if (existing && (existing.pending || now() - existing.at < 5_000)) return existing.pending ?? existing.value;
     const entry = { at: now() };
-    entry.pending = Promise.resolve().then(() => bridge.preview(session)).then(value => {
-      entry.value = { input: value.input, output: value.output, limited: Boolean(value.limited), observedAt: now() };
+    entry.pending = Promise.resolve().then(() => bridge.preview(session, { inputOnly })).then(value => {
+      entry.value = inputOnly ? { input: value.input }
+        : { input: value.input, output: value.output, limited: Boolean(value.limited), observedAt: now() };
       return entry.value;
     }).catch(error => { previews.delete(key); throw error; }).finally(() => { entry.pending = null; });
     previews.set(key, entry);
@@ -473,7 +475,22 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
           if (!host.summary.webHistory) throw fail(409, "이 PC의 Waga는 웹 대화 조회를 지원하지 않습니다.");
           const cursor = url.searchParams.get("cursor");
           if (cursor !== null && (!cursor || cursor.length > 4096)) throw fail(400, "잘못된 대화 위치입니다.");
-          try { json(response, 200, await remoteHistory(host, sessionId, { cursor })); }
+          try {
+            if (url.searchParams.get("inputOnly") !== "1") {
+              json(response, 200, await remoteHistory(host, sessionId, { cursor }));
+            } else {
+              const signal = AbortSignal.timeout(8_000), seen = new Set();
+              let next = cursor, input = "";
+              do {
+                signal.throwIfAborted();
+                seen.add(next);
+                const page = await remoteHistory(host, sessionId, { cursor: next, signal });
+                input = page.messages.findLast(row => row.role === "user")?.text ?? "";
+                next = page.nextCursor;
+              } while (!input && next && !seen.has(next));
+              json(response, 200, { input: previewText(input) });
+            }
+          }
           catch { throw fail(502, "원격 대화를 읽지 못했습니다. PC의 Waga 연결 상태를 확인해 주세요."); }
           return;
         }
@@ -745,7 +762,7 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
       if (request.method === "GET" && match) {
         const session = (await discover()).sessions.find(row => row.id === decodeURIComponent(match[1]));
         if (!session) throw fail(404, "세션을 찾을 수 없습니다.");
-        json(response, 200, await preview(session)); return;
+        json(response, 200, await preview(session, url.searchParams.get("inputOnly") === "1")); return;
       }
       const eventsMatch = /^\/api\/sessions\/([^/]+)\/events$/.exec(url.pathname);
       if (request.method === "GET" && eventsMatch) {
