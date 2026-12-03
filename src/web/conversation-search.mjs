@@ -127,7 +127,7 @@ export function initConversationSearch({ api, sessionId, openResult }) {
     input.focus();
   }
 
-  document.querySelector("#open-conversation-search").addEventListener("click", open);
+  document.querySelector("#open-conversation-search")?.addEventListener("click", open);
   document.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.isComposing || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
       || (event.code !== "KeyF" && event.key.toLowerCase() !== "f")) return;
