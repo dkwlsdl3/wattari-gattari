@@ -34,7 +34,8 @@ export class WorkTracker {
       else this.sessions.delete(session.id);
     };
     if (!work) { updateObservation(); return; }
-    const window = messages.slice(index + 1), calls = window.filter(message => message.role === 'activity');
+    const window = messages.slice(index + 1).filter(message => message.kind !== 'session-event');
+    const calls = window.filter(message => message.role === 'activity');
     const signature = crypto.createHash('sha256').update(JSON.stringify(window)).digest('hex');
     const changedAt = work.progress?.signature === signature ? work.progress.changedAt : this.now();
     const spans = this.executions.native(session)?.spans ?? [];

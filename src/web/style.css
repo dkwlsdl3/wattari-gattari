@@ -113,6 +113,9 @@ main:has(#review-panel:not([hidden])){grid-template-columns:minmax(245px,1fr) mi
 .message-copy table{border-collapse:collapse;display:block;overflow:auto}
 .message-copy :is(th,td){border:1px solid var(--line);padding:4px 8px;text-align:left}
 .bubble.activity{margin:8px 0;color:var(--muted);font-size:13px}
+.bubble.session-event{max-height:240px;overflow:auto;padding:5px 10px;border-left:2px solid var(--line)}
+.session-event code{color:var(--accent)}
+.session-event-output{color:var(--text)}
 .bubble.activity summary{font-size:inherit;line-height:1.5;padding:4px 0}
 .bubble.activity[data-state=running] .activity-label{color:var(--accent)}
 .bubble.activity[data-state=error] .activity-label{color:var(--alert)}

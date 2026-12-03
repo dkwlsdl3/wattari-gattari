@@ -292,17 +292,20 @@ function updateConversationEnd(update) {
   update();
   keepLatestInView();
 }
+function elapsedLabel(seconds) {
+  return seconds < 60 ? `${seconds}초` : `${Math.floor(seconds / 60)}분 ${seconds % 60}초`;
+}
 function renderSessionStatus() {
   const selected = session(), status = $("#session-status");
   const progress = controls.progress();
   const state = progress ? "working" : selected?.status ?? "unavailable";
   let label = selected ? progress || nativeStates[state] || "상태 미확인" : "";
   if (selected && !progress && state === "working") {
-    const activity = histories.get(`${selected.id}:${selected.cwd}`)?.messages.findLast(row => row.role === "activity");
+    const activity = histories.get(`${selected.id}:${selected.cwd}`)?.messages.findLast(row => row.role === "activity" && row.kind !== "session-event");
     if (activity?.state === "running") {
       label += ` · ${activity.tool || "도구 실행"}`;
       const seconds = Math.floor((Date.now() - new Date(activity.timestamp).getTime()) / 1000);
-      if (seconds >= 0) label += seconds < 60 ? ` · ${seconds}초` : ` · ${Math.floor(seconds / 60)}분 ${seconds % 60}초`;
+      if (seconds >= 0) label += ` · ${elapsedLabel(seconds)}`;
     }
   }
   if (status.textContent === label && status.dataset.state === state) return;
@@ -545,12 +548,19 @@ function renderConversation() {
       }
     }
     const id = item.id || `${item.role}:${index}`;
+    const sessionEvent = item.role === "activity" && item.kind === "session-event";
     let bubble = existing.get(id);
     if (!bubble) {
       bubble = el("article", undefined, `bubble ${item.role}`); bubble.dataset.messageId = id;
       if (item.role === "hook") {
         bubble.classList.add("hook-message");
         bubble.append(el("small", item.label), el("p"));
+      } else if (sessionEvent) {
+        bubble.classList.add("session-event");
+        const label = el(Number.isFinite(item.durationMs) ? "span" : "code", undefined, "session-event-label");
+        const line = el("p");
+        line.append(label, el("span", undefined, "session-event-output"));
+        bubble.append(line);
       } else if (item.role === "activity") {
         const details = el("details"), summary = el("summary"), output = el("pre");
         summary.append(el("span", "", "activity-label"), el("code", "", "activity-command"));
@@ -560,6 +570,12 @@ function renderConversation() {
     if (item.role === "hook") {
       const message = bubble.querySelector("p");
       if (message.textContent !== item.text) message.textContent = item.text;
+    } else if (sessionEvent) {
+      const label = bubble.querySelector(".session-event-label"), output = bubble.querySelector(".session-event-output");
+      const caption = Number.isFinite(item.durationMs) ? `${item.text} · ${elapsedLabel(Math.floor(item.durationMs / 1000))}` : item.text;
+      const result = item.output ? ` → ${item.output}` : "";
+      if (label.textContent !== caption) label.textContent = caption;
+      if (output.textContent !== result) output.textContent = result;
     } else if (item.role === "activity") {
       const toolState = item.state === "running" ? "실행 중" : item.state === "error" ? "오류" : "완료";
       const label = `${toolState} · ${item.label}`;

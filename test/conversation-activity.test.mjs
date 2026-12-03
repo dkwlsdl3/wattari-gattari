@@ -16,6 +16,25 @@ test("real Claude tool calls appear before their result and update in place with
   assert.deepEqual(claudeConversationRecord({ type: "assistant", sessionId: session.sessionId, message: { content: [{ type: "thinking", thinking: "private" }] } }, session, 0), []);
 });
 
+test("Claude's logged local command result and elapsed time appear as session events", () => {
+  const session = { sessionId: "claude-session" };
+  const system = { ...session, type: "system", timestamp: "2026-12-03T02:39:39.106Z" };
+  const rows = [
+    { ...system, uuid: "duration", subtype: "turn_duration", durationMs: 701_476 },
+    { ...system, uuid: "command-input", subtype: "local_command", content: "<command-name>/goal</command-name><command-args>clear</command-args>" },
+    { ...system, uuid: "command-output", subtype: "local_command", commandRun: { command: "goal", args: "clear" },
+      content: "<local-command-stdout>No goal set</local-command-stdout>" },
+    { ...system, uuid: "internal", subtype: "other", content: "internal text" },
+  ];
+  const events = rows.flatMap(row => claudeConversationRecord(row, session, 0) ?? []);
+  assert.deepEqual(events, [
+    { id: "duration", role: "activity", kind: "session-event", tool: "Claude", state: "completed", timestamp: system.timestamp,
+      text: "작업 소요 시간", durationMs: 701_476 },
+    { id: "command-output", role: "activity", kind: "session-event", tool: "Claude", state: "completed", timestamp: system.timestamp,
+      text: "/goal clear", output: "No goal set" },
+  ]);
+});
+
 test("real Codex command items appear inline and changing output replaces the same item", async () => {
   const fixture = JSON.parse(await fs.readFile(new URL("./fixtures/native-executions/codex.json", import.meta.url)));
   const entry = fixture.records.find(row => row.item.type === "commandExecution");

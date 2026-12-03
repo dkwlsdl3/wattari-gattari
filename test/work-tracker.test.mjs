@@ -35,9 +35,11 @@ test('explicit work progress follows native evidence without creating interpreta
   assert.equal(row.progress.current, 'value.mjs'); assert.deepEqual(row.progress.files, ['value.mjs']);
   f.advance(3000); await f.tracker.tick(); assert.equal(f.calls(), 0);
   f.messages[3].state = 'completed'; f.messages.push({ id: 'a1', role: 'assistant', text: '수정했습니다.' }); f.session.status = 'idle';
+  f.messages.push({ id: 'duration', role: 'activity', kind: 'session-event', text: '작업 소요 시간', durationMs: 701_476 });
   await f.tracker.tick(); assert.equal(f.calls(), 0);
   f.advance(2001); await f.tracker.tick(); assert.equal(f.calls(), 0);
   row = f.store.read(row.id); assert.equal(row.progress.state, 'responded'); assert.equal(row.state, undefined); // Reply is not test completion.
+  assert.equal(row.progress.calls, 1);
   await f.tracker.tick(); assert.equal(f.calls(), 0); assert.equal(f.writes(), 0);
   assert.ok(!JSON.stringify(row.progress).includes('수정했습니다.')); // Progress does not copy the transcript.
   f.messages.push({ id: 'u2', role: 'user', text: '다른 값을 확인해 주세요.' });

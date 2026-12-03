@@ -27,8 +27,26 @@ const bounded = value => {
   const text = historyText(value);
   return text.length > 12_000 ? `${text.slice(0, 12_000)}\n… (내용 일부)` : text;
 };
+
+function claudeSystemActivity(row, offset, timestamp) {
+  const base = { id: row.uuid || String(offset), role: "activity", kind: "session-event", tool: "Claude", state: "completed", ...timestamp };
+  if (row.subtype === "turn_duration" && Number.isFinite(row.durationMs) && row.durationMs >= 0) {
+    return [{ ...base, text: "작업 소요 시간", durationMs: row.durationMs }];
+  }
+  const run = row.commandRun;
+  if (row.subtype !== "local_command" || typeof run?.command !== "string" || !run.command.trim()) return [];
+  const text = bounded(`/${run.command}${typeof run.args === "string" && run.args ? ` ${run.args}` : ""}`);
+  const open = "<local-command-stdout>", close = "</local-command-stdout>";
+  const { content } = row;
+  const output = bounded(typeof content === "string" && content.startsWith(open) && content.endsWith(close)
+    ? content.slice(open.length, -close.length) : content);
+  return [{ ...base, text, output }];
+}
+
 export function claudeConversationRecord(row, session, offset) {
   if (row?.sessionId !== session.sessionId || row.isSidechain || row.isMeta) return null;
+  const timestamp = typeof row.timestamp === "string" && Number.isFinite(Date.parse(row.timestamp)) ? { timestamp: row.timestamp } : {};
+  if (row.type === "system") return claudeSystemActivity(row, offset, timestamp);
   const blocks = Array.isArray(row.message?.content) ? row.message.content : [];
   const message = claudeHistoryMessage(row, session, offset);
   const activities = blocks.flatMap(block => {
@@ -36,7 +54,7 @@ export function claudeConversationRecord(row, session, offset) {
       const input = block.input ?? {};
       return [{ id: `tool:${block.id}`, role: "activity", tool: block.name,
         ...(block.name === "Bash" && typeof input.command === "string" ? { kind: "command", command: bounded(input.command) } : {}),
-        ...(typeof row.timestamp === "string" && Number.isFinite(Date.parse(row.timestamp)) ? { timestamp: row.timestamp } : {}),
+        ...timestamp,
         text: bounded(input.description || input.command || input.file_path || input.query || block.name), state: "running" }];
     }
     if (row.type === "user" && block.type === "tool_result" && block.tool_use_id) {
