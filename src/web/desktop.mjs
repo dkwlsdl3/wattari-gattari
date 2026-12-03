@@ -272,7 +272,10 @@ function fitWindow(code) {
     case "ArrowLeft": wm.snap(id, "left"); break;
     case "ArrowRight": wm.snap(id, "right"); break;
     case "ArrowUp": wm.maximize(id); break;
-    case "ArrowDown": wm.restore(id); break;
+    case "ArrowDown":
+      if (wm.get(id)?.stage === "normal") wm.minimize(id);
+      else wm.restore(id);
+      break;
   }
 }
 
@@ -304,9 +307,8 @@ window.addEventListener("message", event => {
   if (!sender) return;
   const [id, entry] = sender, { type, detail } = event.data ?? {};
   if (type === "waga:window-focus") wm.focus(id);
-  if (id === wm.getState().focusedId && !document.querySelector("dialog[open]")) {
-    if (type === "waga:window-shortcut") shortcut(detail?.code, detail?.shiftKey === true);
-    if (type === "waga:minimize-window" && id !== creator) wm.minimize(id);
+  if (type === "waga:window-shortcut" && id === wm.getState().focusedId && !document.querySelector("dialog[open]")) {
+    shortcut(detail?.code, detail?.shiftKey === true);
   }
   if (type === "waga:pane-ready") {
     entry.paneReady = true;

@@ -79,6 +79,8 @@ for (const provider of ["claude", "codex"]) test(`${provider}: web shares one fr
   assert.equal(await f.call("display-message", "-p", "-t", f.retained, "#{pane_pid}\t#{pane_width}\t#{pane_height}"), before);
   await terminal.write("한글 후속 지시\r");
   await until(async () => (await f.input()).includes("한글 후속 지시\r"));
+  await terminal.write("\x1b");
+  await until(async () => (await f.input()) === "한글 후속 지시\r\x1b");
   // A second browser observation still reads that same pane; never another attach.
   const second = await f.open({ observe: true }); second.kill(); terminal.kill();
   assert.equal(await f.call("display-message", "-p", "-t", f.retained, "#{pane_pid}\t#{pane_width}\t#{pane_height}"), before);

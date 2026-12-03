@@ -1098,10 +1098,15 @@ window.addEventListener("storage", event => {
 });
 $("#message").addEventListener("input", () => { resizeComposer(); drafts.set(recipientKey(), $("#message").value); renderAttachment(); });
 $("#message").addEventListener("keydown", event => {
-  if (event.key === "Escape" && paneSession && paneActive && !event.defaultPrevented && !event.isComposing
+  if (event.key === "Escape" && paneActive && !sending && $("#session-status").dataset.state === "working"
+    && !event.defaultPrevented && !event.isComposing
     && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !$("dialog[open]")) {
+    const id = localSession()?.id;
+    if (!id) return;
     event.preventDefault();
-    notifyDesktop("waga:minimize-window");
+    void controls.interrupt().catch(error => {
+      if (paneActive && localSession()?.id === id) notice(error.message);
+    });
     return;
   }
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (!$("#send").disabled) $("#query-form").requestSubmit(); }

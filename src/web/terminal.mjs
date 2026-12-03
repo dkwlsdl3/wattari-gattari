@@ -157,7 +157,15 @@ export function initTerminal({ api, selected, onChange = () => {}, onActivity = 
       host.style.fontSize = `${options.fontSize}px`;
       if (terminal) Object.assign(terminal.options, options);
     },
-    available, needsInput, syncInput, sync(id) { if (target && target !== id) { release(); target = ""; notify(""); } }, async sendText(value, record) {
+    available, needsInput, syncInput, sync(id) { if (target && target !== id) { release(); target = ""; notify(""); } },
+    async interrupt() {
+      if (!available()) throw new Error("작업을 멈추려면 세션의 터미널 연결을 확인해 주세요.");
+      if (question) return;
+      const current = generation;
+      await input("\x1b");
+      if (current === generation) notify("작업 취소 키를 전달했습니다.");
+    },
+    async sendText(value, record) {
     const id = selected()?.id;
     const ready = await open();
     if (!ready || id !== selected()?.id || !connected || socket?.readyState !== WebSocket.OPEN) throw new Error("세션 연결을 확인해 주세요. 메시지는 전송하지 않았습니다.");
