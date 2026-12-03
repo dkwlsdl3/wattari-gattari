@@ -1156,7 +1156,7 @@ if (embedded) {
   document.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.isComposing || event.repeat || !event.altKey || event.ctrlKey || event.metaKey
       || document.querySelector("dialog[open]") || event.target.closest?.("#native-fallback")) return;
-    const shortcut = !event.shiftKey && ["KeyF", "KeyN", "KeyW", "KeyS", "KeyI"].includes(event.code)
+    const shortcut = !event.shiftKey && ["KeyF", "KeyN", "KeyW", "KeyS", "KeyI", "KeyD"].includes(event.code)
       || event.shiftKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.code);
     if (!shortcut) return;
     event.preventDefault();

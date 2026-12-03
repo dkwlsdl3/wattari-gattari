@@ -253,6 +253,7 @@ function shortcut(code, shiftKey) {
   else if (!shiftKey && code === "KeyN") openCreator();
   else if (!shiftKey && code === "KeyW") showPicker("windows");
   else if (!shiftKey && code === "KeyS") showPicker("sessions");
+  else if (!shiftKey && code === "KeyD") wm.minimizeAll();
   else if (!shiftKey && code === "KeyI") {
     const rows = waitingSessions();
     if (!rows.length) return false;
