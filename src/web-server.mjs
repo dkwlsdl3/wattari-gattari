@@ -199,15 +199,16 @@ async function registeredPreview(filename, directory) {
   return false;
 }
 
-async function trackedTextFile(filename, session) {
+async function trackedPreviewFile(filename, session) {
   const workspace = workspaceOf(session);
   const relative = path.relative(workspace, filename);
   if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return false;
+  const { dir, base } = path.parse(filename);
   try {
     const { stdout } = await promisify(execFile)("git",
-      ["--literal-pathspecs", "-C", workspace, "ls-files", "-z", "--", relative],
+      ["--literal-pathspecs", "-C", dir, "ls-files", "-z", "--", base],
       { timeout: 2000, maxBuffer: 64 * 1024 });
-    return stdout === `${relative}\0`;
+    return stdout === `${base}\0`;
   } catch (error) {
     if (error.code === 128 || error.code === "ENOENT") return false;
     throw error;
@@ -781,8 +782,8 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
         if (!format) throw previewNotFound();
         const attachment = imageMatch || await resolveAttachmentImage(attachmentRoot, filename);
         if (!attachment && !await registeredPreview(filename, attachmentRoot)) {
-          const session = !isImage(filename) && (await discover()).sessions.find(row => row.id === url.searchParams.get("session"));
-          if (!session || !await trackedTextFile(filename, session)) throw previewNotFound();
+          const session = (await discover()).sessions.find(row => row.id === url.searchParams.get("session"));
+          if (!session || !await trackedPreviewFile(filename, session)) throw previewNotFound();
         }
         const data = await readPreviewFile(filename, { canonical: !attachment, limit: isImage(filename) ? ATTACHMENT_LIMIT : TEXT_PREVIEW_LIMIT });
         if (format.language) response.setHeader("X-Waga-Preview-Language", format.language);

@@ -283,7 +283,7 @@ test("attachment and registered raster previews return exact bytes through authe
   assert.equal(workStore.list(id).length, 1);
 });
 
-test("text previews read tracked project files and explicitly registered local files", async t => {
+test("file previews read tracked files within the session workspace and explicitly registered local files", async t => {
   const { execFileSync } = await import("node:child_process");
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "waga-proof-text-preview-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
@@ -291,16 +291,21 @@ test("text previews read tracked project files and explicitly registered local f
   await fs.mkdir(cwd);
   const git = args => execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" });
   const script = path.join(cwd, "sample.sh"), scratch = path.join(cwd, "scratch.json");
+  const icon = path.join(cwd, "project icon.png"), untrackedIcon = path.join(cwd, "untracked.png");
   const report = path.join(root, "검토 기록.json"), alias = path.join(root, "별칭.json");
   const code = "#!/bin/sh\nprintf '%s\\n' '<script>example</script>'\n";
   const json = '{\n  "verdict": "PASS"\n}\n';
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+Xr94AAAAASUVORK5CYII=", "base64");
   await fs.writeFile(script, code);
   await fs.writeFile(scratch, json);
+  await fs.writeFile(icon, png);
+  await fs.writeFile(untrackedIcon, png);
   await fs.writeFile(report, json);
   await fs.symlink(report, alias);
   git(["init", "-q"]);
-  git(["add", "--", "sample.sh"]);
-  const f = await fixture(t, { discover: async () => ({ sessions: [{ ...session, cwd }], warnings: [] }) }, {
+  git(["add", "--", path.basename(script), path.basename(icon)]);
+  const parentSession = { ...session, id: `codex:${crypto.randomUUID()}`, cwd: root };
+  const f = await fixture(t, { discover: async () => ({ sessions: [{ ...session, cwd }, parentSession], warnings: [] }) }, {
     attachmentsDirectory: path.join(root, "attachments"),
   });
   const route = (file, session = id) => `/api/file-preview?${new URLSearchParams({ path: file, session })}`;
@@ -312,6 +317,12 @@ test("text previews read tracked project files and explicitly registered local f
   assert.equal(source.headers.get("content-type"), "text/plain; charset=utf-8");
   assert.equal(source.headers.get("x-waga-preview-language"), "bash");
   assert.equal(await source.text(), code);
+
+  const projectImage = await f.get(route(icon, parentSession.id));
+  assert.equal(projectImage.status, 200);
+  assert.equal(projectImage.headers.get("content-type"), "image/png");
+  assert.deepEqual(Buffer.from(await projectImage.arrayBuffer()), png);
+  assert.equal((await f.get(route(untrackedIcon, parentSession.id))).status, 404);
 
   await fs.writeFile(path.join(root, "web-preview-files.json"), JSON.stringify([report, alias]));
   const registered = await f.get(route(report));
