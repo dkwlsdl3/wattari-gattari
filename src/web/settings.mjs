@@ -1,24 +1,33 @@
 import { initThemeSettings } from "./theme.mjs";
 import { initFontSettings } from "./fonts.mjs";
 
-export function initSettings(storage, { api, onColors = () => {}, onFont = () => {}, onPcName, onSave }) {
+export function initSettings(storage, { api, onColors = () => {}, onFont = () => {}, onPcName, onWindowGrouping, onSave }) {
   const dialog = document.getElementById("settings-dialog");
   const form = document.getElementById("settings-form");
   const open = document.getElementById("open-settings");
   const status = document.getElementById("settings-status");
   const pcName = document.getElementById("local-pc-name");
+  const groupWindows = document.getElementById("group-windows");
   const tablist = form.querySelector('[role="tablist"]');
   const tabs = [...tablist.querySelectorAll('[role="tab"]')];
   const theme = initThemeSettings(onColors), fonts = initFontSettings(onFont);
-  let active = tabs[0], saving = false, savedPcName = "";
-  const read = () => ({ theme: theme.read(), fonts: fonts.read(), localPcName: pcName.value.trim() });
+  let active = tabs[0], saving = false, savedPcName = "", savedGroupWindows = false;
+  const read = () => ({
+    theme: theme.read(), fonts: fonts.read(), localPcName: pcName.value.trim(), groupWindows: groupWindows.checked,
+  });
   const apply = value => {
     theme.load(value?.theme);
     fonts.load(value?.fonts);
     savedPcName = pcName.value = value?.localPcName ?? "";
+    savedGroupWindows = groupWindows.checked = value?.groupWindows === true;
     onPcName?.(savedPcName);
+    onWindowGrouping?.(savedGroupWindows);
   };
-  const restore = () => { theme.restore(); fonts.restore(); pcName.value = savedPcName; };
+  const restore = () => {
+    theme.restore(); fonts.restore();
+    pcName.value = savedPcName;
+    groupWindows.checked = savedGroupWindows;
+  };
   function legacy(key) {
     try {
       const value = JSON.parse(storage.getItem(key));

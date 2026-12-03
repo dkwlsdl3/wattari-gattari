@@ -338,6 +338,11 @@ test("web appearance follows the Waga configuration across origins and imports b
   assert.deepEqual(await (await second.get(route)).json(), { appearance: named });
   assert.deepEqual(await (await second.post(route, modified)).json(), { appearance: named });
   assert.equal((await first.post(route, { ...named, localPcName: "line\nbreak" })).status, 400);
+  const grouped = { ...named, groupWindows: true };
+  assert.deepEqual(await (await first.post(route, grouped)).json(), { appearance: grouped });
+  assert.deepEqual(await (await second.get(route)).json(), { appearance: grouped });
+  assert.deepEqual(await (await second.post(route, named)).json(), { appearance: grouped });
+  assert.equal((await first.post(route, { ...named, groupWindows: "false" })).status, 400);
 });
 
 test("session discovery is coalesced and preview uses server identities without exposing sockets", async t => {

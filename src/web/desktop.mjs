@@ -8,7 +8,9 @@ const $ = selector => document.querySelector(selector);
 const surface = $("#desktop");
 const picker = $("#session-picker"), pickerSearch = $("#desktop-search"), pickerList = $("#picker-rows");
 const wm = createWindowManager({ historyLimit: 0, minVisible: 70 });
-const controller = attachDesktop(wm, surface, { keyboard: { historyShortcuts: false } });
+let groupWindows = false;
+const attachControls = () => attachDesktop(wm, surface, { grouping: groupWindows, keyboard: { historyShortcuts: false } });
+let controller = attachControls();
 const creator = "new-session";
 const layoutKey = "waga:desktop-windows";
 const frames = new Map();
@@ -129,12 +131,19 @@ function openSession(id, bounds) {
   showWindow(id, row ? titleOf(row) : id, bounds);
 }
 
+function separateWindows() {
+  const { order, focusedId } = wm.getState();
+  for (const id of order) wm.ungroup(id);
+  if (focusedId && wm.getState().focusedId !== focusedId) wm.focus(focusedId);
+}
+
 function restoreWindows() {
   try {
     const saved = JSON.parse(sessionStorage.getItem(layoutKey));
     if (!saved || !wm.hydrate(saved)) return;
   } catch { return; }
   if (wm.get(creator)) wm.close(creator);
+  if (!groupWindows) separateWindows();
   for (const id of wm.getState().order) {
     const row = sessions.get(id);
     const title = row ? titleOf(row) : wm.get(id).title;
@@ -447,6 +456,14 @@ const loadSettings = initSettings({ getItem: key => localStorage.getItem(key) },
   onPcName(name) {
     localPcName = name;
     refreshDesktopRows();
+  },
+  onWindowGrouping(enabled) {
+    if (groupWindows === enabled) return;
+    groupWindows = enabled;
+    if (!enabled) separateWindows();
+    controller.destroy();
+    controller = attachControls();
+    for (const [id, entry] of frames) entry.detach = controller.attachWindow(id, entry.element);
   },
   onSave() {
     for (const { frame } of frames.values()) {

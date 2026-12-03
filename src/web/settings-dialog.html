@@ -6,6 +6,7 @@
           <button type="button" role="tab" id="theme-tab" aria-controls="theme-panel" aria-selected="true">테마</button>
           <button type="button" role="tab" id="font-tab" aria-controls="font-panel" aria-selected="false" tabindex="-1">글꼴</button>
           <button type="button" role="tab" id="pc-tab" aria-controls="pc-panel" aria-selected="false" tabindex="-1">PC</button>
+          <button type="button" role="tab" id="windows-tab" aria-controls="windows-panel" aria-selected="false" tabindex="-1">창</button>
         </div>
       </div>
       <div class="settings-body">
@@ -53,6 +54,9 @@
         <section id="pc-panel" role="tabpanel" aria-labelledby="pc-tab" hidden>
           <label for="local-pc-name">PC 표시 이름</label>
           <input id="local-pc-name" type="text" maxlength="80" placeholder="기본 PC 이름">
+        </section>
+        <section id="windows-panel" role="tabpanel" aria-labelledby="windows-tab" hidden>
+          <label class="settings-checkbox"><input id="group-windows" type="checkbox"> 제목 표시줄을 겹치면 탭으로 묶기</label>
         </section>
       </div>
       <div class="actions">
