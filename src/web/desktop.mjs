@@ -8,7 +8,7 @@ const $ = selector => document.querySelector(selector);
 const surface = $("#desktop");
 const picker = $("#session-picker"), pickerSearch = $("#desktop-search"), pickerList = $("#picker-rows");
 const wm = createWindowManager({ historyLimit: 0, minVisible: 70 });
-const controller = attachDesktop(wm, surface, { grouping: false, keyboard: { historyShortcuts: false } });
+const controller = attachDesktop(wm, surface, { keyboard: { historyShortcuts: false } });
 const creator = "new-session";
 const layoutKey = "waga:desktop-windows";
 const frames = new Map();
@@ -135,10 +135,6 @@ function restoreWindows() {
     if (!saved || !wm.hydrate(saved)) return;
   } catch { return; }
   if (wm.get(creator)) wm.close(creator);
-  // Recover independent windows from layouts saved while titlebar grouping was enabled.
-  const { order, focusedId } = wm.getState();
-  for (const id of order) wm.ungroup(id);
-  if (focusedId && wm.getState().focusedId !== focusedId) wm.focus(focusedId);
   for (const id of wm.getState().order) {
     const row = sessions.get(id);
     const title = row ? titleOf(row) : wm.get(id).title;
