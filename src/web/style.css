@@ -76,6 +76,7 @@ main:has(#review-panel:not([hidden])){grid-template-columns:minmax(245px,1fr) mi
 .review-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:16px;border-bottom:1px solid var(--line)}
 .review-heading h2{font-size:15px;margin:0}
 #review-items{padding:12px 16px;overflow:auto;overscroll-behavior:contain}
+.window-pane{background:color-mix(in srgb,var(--bg) 72%,transparent)}
 .window-pane>header,.window-pane #session-sidebar{display:none}
 .window-pane main{position:relative;display:flex}
 .window-pane .session-content{flex:1;width:100%}
@@ -84,7 +85,7 @@ main:has(#review-panel:not([hidden])){grid-template-columns:minmax(245px,1fr) mi
 .window-pane .session-actions{max-width:100%;flex-wrap:wrap}
 .window-pane #review-panel{position:absolute;right:0;top:0;bottom:0;width:min(360px,100%);z-index:4}
 .window-pane .messages{padding:12px}
-.window-pane #query-form{padding:10px 12px}
+.window-pane #query-form{padding:10px 12px;background:transparent}
 .window-pane #notice{padding:8px 12px}
 .review-card{margin:0 0 14px;padding:0 0 14px;border-bottom:1px solid var(--line)}
 .review-card h3{overflow-wrap:anywhere;margin:5px 0 8px}

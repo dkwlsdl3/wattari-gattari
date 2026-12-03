@@ -41,10 +41,10 @@
 #desktop-empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;background:radial-gradient(ellipse at center,#080c1875 0%,transparent 48%)}
 #desktop-empty h1{font-size:clamp(25px,4vw,46px);letter-spacing:-.045em;font-weight:580;text-shadow:0 3px 20px #000}
 #wallpaper-credit{position:absolute;right:11px;bottom:6px;z-index:0;color:#e8edf9;text-shadow:0 1px 4px #000;font-size:11px;white-space:nowrap}
-.desktop-window{flex-direction:column;min-width:0;min-height:0;border-radius:12px;border:1px solid #afc0f069;background:#171c2b;box-shadow:0 21px 80px #0009;overflow:hidden}
+.desktop-window{flex-direction:column;min-width:0;min-height:0;border-radius:12px;border:1px solid #afc0f069;background:#171c2b24;backdrop-filter:blur(5px);box-shadow:0 21px 80px #0009;overflow:hidden}
 .desktop-window:not([hidden]){display:flex}
 .desktop-window[data-wm-focused]{border-color:#b9ccff;box-shadow:0 25px 88px #000c}
-.desktop-window [data-wm-drag]{cursor:grab;touch-action:none;user-select:none;min-height:38px;padding:4px 7px 4px 12px;gap:9px;background:linear-gradient(120deg,#2c3652,#1d2739);border-color:#c2d0ff26}
+.desktop-window [data-wm-drag]{cursor:grab;touch-action:none;user-select:none;min-height:38px;padding:4px 7px 4px 12px;gap:9px;background:linear-gradient(120deg,#2c3652dd,#1d2739dd);border-color:#c2d0ff26}
 .desktop-window [data-wm-title]{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;font-size:12px;font-weight:600}
 .desktop-window [data-wm-drag] button{height:27px;width:29px;padding:0;font-size:14px;flex:none}
 .desktop-window [data-wm-content]{flex:1;min-width:0;min-height:0;display:flex;padding:0 7px 7px}
