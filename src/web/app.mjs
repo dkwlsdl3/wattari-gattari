@@ -1219,10 +1219,12 @@ document.addEventListener("visibilitychange", () => {
 if (embedded) {
   document.addEventListener("pointerdown", () => notifyDesktop("waga:window-focus"), { passive: true });
   document.addEventListener("keydown", event => {
-    if (event.defaultPrevented || event.isComposing || event.repeat || !event.altKey || event.ctrlKey || event.metaKey
+    if (event.defaultPrevented || event.isComposing || event.repeat || event.ctrlKey || event.metaKey
       || document.querySelector("dialog[open]") || event.target.closest?.("#native-fallback")) return;
-    const shortcut = !event.shiftKey && ["KeyF", "KeyN", "KeyW", "KeyS", "KeyI", "KeyD"].includes(event.code)
-      || event.shiftKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.code);
+    const shortcut = event.code === "F10" ? !event.altKey && !event.shiftKey : event.altKey && (
+      !event.shiftKey && ["KeyF", "KeyN", "KeyW", "KeyS", "KeyI", "KeyD"].includes(event.code)
+      || event.shiftKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.code)
+    );
     if (!shortcut) return;
     event.preventDefault();
     notifyDesktop("waga:window-shortcut", { code: event.code, shiftKey: event.shiftKey });

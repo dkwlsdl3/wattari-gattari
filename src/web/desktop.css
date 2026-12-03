@@ -63,17 +63,19 @@
 #taskbar-buttons [aria-pressed=true]{background:#7297dc49;border-color:#b0c9fb90}
 .desktop-key-hint{color:var(--desk-muted);white-space:nowrap;font-size:12px}
 @media(hover:hover) and (pointer:fine){
-  .desktop-edge{position:relative;height:0;z-index:3;pointer-events:none}
-  .desktop-edge::before{content:"";position:absolute;inset-inline:0;height:16px;pointer-events:auto}
-  .desktop-top-edge::before,.desktop-toolbar{top:0}
-  .desktop-bottom-edge::before,.desktop-bottom-bar{bottom:0}
-  .desktop-toolbar,.desktop-bottom-bar{position:absolute;inset-inline:0}
-  .desktop-toolbar,#desktop-taskbar{opacity:0}
-  .desktop-bottom-bar{background:transparent;border-color:transparent;backdrop-filter:none}
-  .desktop-top-edge:is(:hover,:has(:focus-visible)) .desktop-toolbar,
-  .desktop-bottom-edge:is(:hover,:has(:focus-visible)) #desktop-taskbar{opacity:1;pointer-events:auto}
-  .desktop-bottom-edge:is(:hover,:has(:focus-visible)) .desktop-bottom-bar{background:var(--desk-glass);border-color:var(--desk-border);backdrop-filter:blur(16px);pointer-events:auto}
-  #wallpaper-credit{bottom:calc(var(--desk-taskbar-height) + 6px)}
+  .desktop-page:not([data-bars-pinned]){
+    .desktop-edge{position:relative;height:0;z-index:3;pointer-events:none}
+    .desktop-edge::before{content:"";position:absolute;inset-inline:0;height:16px;pointer-events:auto}
+    .desktop-top-edge::before,.desktop-toolbar{top:0}
+    .desktop-bottom-edge::before,.desktop-bottom-bar{bottom:0}
+    .desktop-toolbar,.desktop-bottom-bar{position:absolute;inset-inline:0}
+    .desktop-toolbar,#desktop-taskbar{opacity:0}
+    .desktop-bottom-bar{background:transparent;border-color:transparent;backdrop-filter:none}
+    .desktop-top-edge:is(:hover,:has(:focus-visible)) .desktop-toolbar,
+    .desktop-bottom-edge:is(:hover,:has(:focus-visible)) #desktop-taskbar{opacity:1;pointer-events:auto}
+    .desktop-bottom-edge:is(:hover,:has(:focus-visible)) .desktop-bottom-bar{background:var(--desk-glass);border-color:var(--desk-border);backdrop-filter:blur(16px);pointer-events:auto}
+    #wallpaper-credit{bottom:calc(var(--desk-taskbar-height) + 6px)}
+  }
 }
 .desktop-page dialog:where(:not(#settings-dialog,#conversation-search)){width:min(465px,calc(100vw - 28px));color:var(--desk-fg);background:var(--desk-panel);border-color:var(--desk-border)}
 .desktop-page dialog::backdrop{background:#04081799}

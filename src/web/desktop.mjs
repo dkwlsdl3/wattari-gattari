@@ -280,7 +280,8 @@ function fitWindow(code) {
 }
 
 function shortcut(code, shiftKey) {
-  if (!shiftKey && code === "KeyF") conversationSearch.open();
+  if (code === "F10") document.body.toggleAttribute("data-bars-pinned");
+  else if (!shiftKey && code === "KeyF") conversationSearch.open();
   else if (shiftKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(code)) fitWindow(code);
   else if (!shiftKey && code === "KeyN") openCreator();
   else if (!shiftKey && code === "KeyW") showPicker("windows");
@@ -297,8 +298,9 @@ function shortcut(code, shiftKey) {
 }
 
 document.addEventListener("keydown", event => {
-  if (event.defaultPrevented || event.isComposing || event.repeat || !event.altKey || event.ctrlKey || event.metaKey
+  if (event.defaultPrevented || event.isComposing || event.repeat || event.ctrlKey || event.metaKey
     || document.querySelector("dialog[open]")) return;
+  if (event.code === "F10" ? event.altKey || event.shiftKey : !event.altKey) return;
   if (shortcut(event.code, event.shiftKey)) event.preventDefault();
 }, { capture: true });
 window.addEventListener("message", event => {
