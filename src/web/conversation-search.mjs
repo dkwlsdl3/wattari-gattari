@@ -1,12 +1,19 @@
 const date = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "short" });
 
+export function revealSearchHit(message) {
+  message.classList.add("search-hit");
+  message.tabIndex = -1;
+  message.focus({ preventScroll: true });
+  message.scrollIntoView({ block: "center" });
+}
+
 export function initConversationSearch({ api, sessionId, openResult }) {
   const dialog = document.querySelector("#conversation-search");
   const input = dialog.querySelector("input");
   const list = dialog.querySelector("#conversation-search-results");
   const status = dialog.querySelector("#conversation-search-status");
   const scopes = [...dialog.querySelectorAll("[data-search-scope]")];
-  let scope = "current", scroll = 0, listKey = "", rendered = "", timer, request, navigation;
+  let scope = "current", scroll = 0, listKey = "", rendered = "", timer, request, navigation, nextState, restoreScroll;
 
   function stop() {
     clearTimeout(timer);
@@ -46,13 +53,10 @@ export function initConversationSearch({ api, sessionId, openResult }) {
     navigation = controller;
     status.textContent = "대화 위치로 이동 중…";
     try {
-      const message = await openResult(result, controller.signal);
+      const message = await openResult(result, controller.signal, { q: input.value, scope, scroll });
       if (controller.signal.aborted) return;
       dialog.close();
-      message.classList.add("search-hit");
-      message.tabIndex = -1;
-      message.focus({ preventScroll: true });
-      message.scrollIntoView({ block: "center" });
+      if (message) revealSearchHit(message);
     } catch (error) {
       if (!controller.signal.aborted) status.textContent = error.message;
     } finally {
@@ -69,6 +73,11 @@ export function initConversationSearch({ api, sessionId, openResult }) {
       const page = await api(`conversation-search?${query}`, undefined, { signal: controller.signal });
       if (request !== controller || !dialog.open) return;
       render(page.results);
+      if (restoreScroll !== null && (!page.pending || list.scrollHeight - list.clientHeight >= restoreScroll)) {
+        list.scrollTop = restoreScroll;
+        scroll = list.scrollTop;
+        restoreScroll = null;
+      }
       status.textContent = [
         page.results.length ? `${page.results.length}${page.limited ? "+" : ""}건` : "검색 결과 없음",
         page.pending ? `${page.pending}개 세션 기록 확인 중…` : "",
@@ -81,11 +90,12 @@ export function initConversationSearch({ api, sessionId, openResult }) {
     }
   }
 
-  function schedule(delay = 160) {
+  function schedule(delay = 160, savedScroll = null) {
     stop();
     navigation?.abort();
     navigation = null;
     const settings = { q: input.value.trim(), scope, sessionId: sessionId() || "" };
+    restoreScroll = savedScroll;
     const key = JSON.stringify([settings.q, scope, scope === "current" ? settings.sessionId : ""]);
     if (listKey !== key) {
       listKey = key;
@@ -101,9 +111,13 @@ export function initConversationSearch({ api, sessionId, openResult }) {
     timer = setTimeout(() => void search(settings, true), delay);
   }
 
-  function choose(next) {
+  function paintScope(next) {
     scope = next;
     for (const button of scopes) button.setAttribute("aria-pressed", String(button.dataset.searchScope === scope));
+  }
+
+  function choose(next) {
+    paintScope(next);
     input.focus();
     schedule(0);
   }
@@ -111,9 +125,14 @@ export function initConversationSearch({ api, sessionId, openResult }) {
   function open() {
     if (!dialog.open) {
       if (document.querySelector("dialog[open]")) return;
+      if (nextState) {
+        paintScope(nextState.scope);
+        input.value = nextState.q;
+      }
       dialog.showModal();
       list.scrollTop = scroll;
-      schedule(0);
+      schedule(0, nextState?.scroll ?? null);
+      nextState = undefined;
     }
     input.focus();
   }
@@ -147,4 +166,7 @@ export function initConversationSearch({ api, sessionId, openResult }) {
   });
   list.addEventListener("scroll", () => { if (dialog.open) scroll = list.scrollTop; });
   dialog.addEventListener("close", () => { stop(); navigation?.abort(); navigation = null; });
+  return { restore(state) {
+    if (typeof state?.q === "string" && ["all", "current"].includes(state.scope) && Number.isFinite(state.scroll)) nextState = state;
+  } };
 }

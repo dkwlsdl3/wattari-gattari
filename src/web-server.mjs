@@ -31,6 +31,12 @@ import { loadHosts, queryHost, queryHostHistory, remoteCommand } from "./global-
 
 const ASSETS = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
+  ["/pane", ["index.html", "text/html; charset=utf-8"]],
+  ["/desktop", ["desktop.html", "text/html; charset=utf-8"]],
+  ["/desktop.mjs", ["desktop.mjs", "text/javascript; charset=utf-8"]],
+  ["/desktop.css", ["desktop.css", "text/css; charset=utf-8"]],
+  ["/milky-way.jpg", ["milky-way.jpg", "image/jpeg"]],
+  ["/api.mjs", ["api.mjs", "text/javascript; charset=utf-8"]],
   ["/drafts.mjs", ["drafts.mjs", "text/javascript; charset=utf-8"]],
   ["/image-editor.mjs", ["image-editor.mjs", "text/javascript; charset=utf-8"]],
   ["/conversation.mjs", ["conversation.mjs", "text/javascript; charset=utf-8"]],
@@ -259,6 +265,11 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
   }
   const assets = new Map(await Promise.all([...ASSETS].map(async ([route, [file, type]]) =>
     [route, { type, data: await fs.readFile(file instanceof URL ? file : new URL(`./web/${file}`, import.meta.url)) }])));
+  const wmkit = new URL("./", import.meta.resolve("@surdeddd/wmkit"));
+  for (const entry of await fs.readdir(wmkit, { withFileTypes: true })) {
+    if (!entry.isFile() || (entry.name !== "index.js" && !/^chunk-[A-Z0-9]+\.js$/.test(entry.name))) continue;
+    assets.set(`/wmkit/${entry.name}`, { type: "text/javascript; charset=utf-8", data: await fs.readFile(new URL(entry.name, wmkit)) });
+  }
   const jobs = new Map(), previews = new Map(), attention = new Map();
   let viewOrder = new Map();
   const orderedSessions = sessions => {
@@ -366,11 +377,12 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Referrer-Policy", "no-referrer");
-    response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     try {
       if (request.headers.host !== new URL(origin).host) throw fail(403, "로컬 주소로 접속해 주세요.");
       if (request.headers.origin && request.headers.origin !== origin) throw fail(403, "다른 웹사이트의 요청은 허용하지 않습니다.");
       const url = new URL(request.url, origin);
+      const ancestors = url.pathname === "/pane" ? "'self'" : "'none'";
+      response.setHeader("Content-Security-Policy", `default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; frame-ancestors ${ancestors}; base-uri 'none'; form-action 'self'`);
       if (request.method === "GET" && assets.has(url.pathname)) {
         const asset = assets.get(url.pathname);
         response.writeHead(200, { "Content-Type": asset.type }); response.end(asset.data); return;
@@ -393,6 +405,10 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
           const input = await body(request, 8192);
           json(response, 200, { appearance: appearanceStore.save(input, { importLegacy: input.importLegacy === true }) }); return;
         }
+      }
+      if (url.pathname === "/api/desktop-appearance") {
+        if (request.method === "GET") { json(response, 200, appearanceStore.loadDesktop()); return; }
+        if (request.method === "POST") { json(response, 200, appearanceStore.saveDesktop(await body(request, 1024))); return; }
       }
       if (request.method === "GET" && url.pathname === "/api/hosts") {
         const [local, ...remote] = await connectedHosts();
