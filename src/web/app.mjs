@@ -603,11 +603,7 @@ async function loadHistory(older = false, streamedPage) {
   }
 }
 
-async function openSearchResult(result, signal, searchState) {
-  if (paneSession && result.sessionId !== paneSession) {
-    notifyDesktop("waga:open-search-result", { sessionId: result.sessionId, messageId: result.id, searchState });
-    return null;
-  }
+async function openSearchResult(result, signal) {
   const selector = `#transcript [data-message-id="${CSS.escape(result.id)}"]`;
   const currentMatch = session()?.id === result.sessionId && $(selector);
   $("#transcript .search-hit")?.classList.remove("search-hit");
@@ -638,7 +634,7 @@ async function openSearchResult(result, signal, searchState) {
   if (!target) throw new Error("대화 위치를 찾을 수 없습니다.");
   return target;
 }
-const conversationSearch = initConversationSearch({ api, sessionId: () => session()?.id, openResult: openSearchResult });
+if (!embedded) initConversationSearch({ api, sessionId: () => session()?.id, openResult: openSearchResult });
 
 async function refreshHosts() {
   if (refreshingHosts) return;
@@ -1076,7 +1072,7 @@ if (embedded) {
   document.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.isComposing || event.repeat || !event.altKey || event.ctrlKey || event.metaKey
       || document.querySelector("dialog[open]") || event.target.closest?.("#native-fallback")) return;
-    const shortcut = !event.shiftKey && ["KeyN", "KeyW", "KeyS"].includes(event.code)
+    const shortcut = !event.shiftKey && ["KeyF", "KeyN", "KeyW", "KeyS"].includes(event.code)
       || event.shiftKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.code);
     if (!shortcut) return;
     event.preventDefault();
@@ -1084,14 +1080,12 @@ if (embedded) {
   });
   window.addEventListener("message", event => {
     if (event.origin !== location.origin || event.source !== window.parent) return;
-    if (event.data?.type === "waga:open-conversation-search" && paneSession) { conversationSearch.open(); return; }
+    if (event.data?.type === "waga:appearance-saved") { void loadSettings(); return; }
     if (event.data?.type === "waga:show-search-result" && paneSession && typeof event.data.messageId === "string") {
-      conversationSearch.restore(event.data.searchState);
       void openSearchResult({ sessionId: paneSession, id: event.data.messageId }, AbortSignal.timeout(30_000))
         .then(revealSearchHit, error => notice(error.message));
       return;
     }
-    if (event.data?.type === "waga:search-unavailable") { notice("대화가 있는 세션을 찾을 수 없습니다."); return; }
     if (event.data?.type !== "waga:window-active") return;
     paneActive = event.data.active === true;
     if (paneActive) openControls();

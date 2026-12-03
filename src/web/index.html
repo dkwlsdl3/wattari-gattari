@@ -72,20 +72,7 @@
       <div id="review-items"></div>
     </aside>
   </main>
-  <dialog id="conversation-search" aria-labelledby="conversation-search-heading">
-    <div class="dialog-heading">
-      <h2 id="conversation-search-heading">대화 검색</h2>
-      <button type="button" data-close="conversation-search">닫기</button>
-    </div>
-    <div class="conversation-search-scopes" role="group" aria-label="검색 범위">
-      <button type="button" data-search-scope="current" aria-pressed="true">현재 세션</button>
-      <button type="button" data-search-scope="all" aria-pressed="false">전체 세션</button>
-    </div>
-    <input type="search" aria-label="대화 검색어" aria-describedby="conversation-search-help" maxlength="200" placeholder="대화에 나온 단어를 입력하세요">
-    <small id="conversation-search-help" class="muted">검색창에서 Tab으로 범위를 전환하고 ↓로 결과를 선택합니다.</small>
-    <p id="conversation-search-status" role="status">대화에 나온 단어를 입력하세요.</p>
-    <div id="conversation-search-results" aria-label="대화 검색 결과"></div>
-  </dialog>
+  <!-- waga-search-dialog -->
   <dialog id="file-preview" aria-labelledby="file-preview-heading">
     <h2 id="file-preview-heading">파일 미리보기</h2>
     <p id="preview-file-name" class="muted"></p>
@@ -127,67 +114,7 @@
       <button id="image-mark-apply" class="primary" type="button">적용</button>
     </div>
   </dialog>
-  <dialog id="settings-dialog" aria-labelledby="settings-heading">
-    <form id="settings-form" novalidate>
-      <div class="settings-heading">
-        <h2 id="settings-heading">웹 설정</h2>
-        <div class="settings-tabs" role="tablist" aria-label="웹 설정 항목">
-          <button type="button" role="tab" id="theme-tab" aria-controls="theme-panel" aria-selected="true">테마</button>
-          <button type="button" role="tab" id="font-tab" aria-controls="font-panel" aria-selected="false" tabindex="-1">글꼴</button>
-        </div>
-      </div>
-      <div class="settings-body">
-        <section id="theme-panel" role="tabpanel" aria-labelledby="theme-tab">
-          <div class="theme-selection">
-            <label for="theme-preset">테마</label>
-            <select id="theme-preset">
-              <optgroup id="theme-group-dark" label="어두운 테마"></optgroup>
-              <optgroup id="theme-group-light" label="밝은 테마"></optgroup>
-              <optgroup id="theme-group-product" label="개발 도구"></optgroup>
-            </select>
-            <a id="theme-source" target="_blank" rel="noopener noreferrer">색상 출처</a>
-          </div>
-          <div class="theme-preview" aria-label="테마 미리보기">
-            <span>대화 본문</span><strong>강조</strong><code>코드</code><span class="theme-link">링크</span>
-          </div>
-          <div id="theme-colors" aria-label="사용자 지정 색상"></div>
-        </section>
-        <section id="font-panel" role="tabpanel" aria-labelledby="font-tab" hidden>
-          <fieldset class="font-fields">
-            <legend>대화</legend>
-            <label for="body-family">글꼴</label>
-            <select id="body-family" name="bodyFamily" required></select>
-            <div class="font-metrics">
-              <label>크기 (px)<input type="number" id="body-size" name="bodySize" min="12" max="28" step="1" placeholder="기본"></label>
-              <label>자간 (px)<input type="number" id="body-spacing" name="bodySpacing" min="-1" max="3" step="0.1" value="0" required></label>
-            </div>
-          </fieldset>
-          <fieldset class="font-fields">
-            <legend>코드·터미널</legend>
-            <label for="code-family">글꼴</label>
-            <select id="code-family" name="codeFamily" required></select>
-            <div class="font-metrics">
-              <label>크기 (px)<input type="number" id="code-size" name="codeSize" min="10" max="28" step="1" placeholder="기본"></label>
-              <label>자간 (px)<input type="number" id="code-spacing" name="codeSpacing" min="-1" max="3" step="1" value="0" required></label>
-            </div>
-          </fieldset>
-          <div class="font-preview" aria-label="글꼴 미리보기">
-            <p>표시한 부분을 확인하고 다음 작업을 이어가겠습니다.</p>
-            <pre><code>$ git status --short
- M src/web/app.mjs</code></pre>
-          </div>
-          <p class="muted font-note">이 기기에 없는 글꼴은 같은 계열의 기본 글꼴로 표시됩니다.</p>
-        </section>
-      </div>
-      <div class="actions">
-        <button id="theme-reset" type="button">테마 기본값</button>
-        <button id="font-reset" type="button" hidden>글꼴 기본값</button>
-        <button id="settings-cancel" type="button">취소</button>
-        <button class="primary">저장</button>
-      </div>
-      <p id="settings-status" role="status"></p>
-    </form>
-  </dialog>
+  <!-- waga-settings-dialog -->
   <dialog id="connect-dialog"><h2>터미널에서 이어가기</h2><p class="muted">아래 명령을 터미널에서 실행하면 이 세션에 연결됩니다.</p><textarea id="connect-command" rows="5" readonly aria-label="터미널 연결 명령"></textarea><div class="actions"><button data-close="connect-dialog">닫기</button><button id="copy-command">명령 복사</button></div></dialog>
   <dialog id="rename-dialog"><form id="rename-form"><h2>세션 이름 변경</h2><label for="session-name">이름</label><input id="session-name" maxlength="200" required><div class="actions"><button type="button" data-close="rename-dialog">취소</button><button>변경</button></div></form></dialog>
   <dialog id="archive-dialog"><form id="archive-form"><h2>세션 보관</h2><p id="archive-name"></p><p class="muted">활성 목록에서 제외합니다. 현재 제공자의 보관 동작을 실행합니다.</p><div class="actions"><button type="button" data-close="archive-dialog">취소</button><button>보관</button></div></form></dialog>

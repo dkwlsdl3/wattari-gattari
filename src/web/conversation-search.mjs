@@ -13,7 +13,7 @@ export function initConversationSearch({ api, sessionId, openResult }) {
   const list = dialog.querySelector("#conversation-search-results");
   const status = dialog.querySelector("#conversation-search-status");
   const scopes = [...dialog.querySelectorAll("[data-search-scope]")];
-  let scope = "current", scroll = 0, listKey = "", rendered = "", timer, request, navigation, nextState, restoreScroll;
+  let scope = "current", scroll = 0, listKey = "", rendered = "", timer, request, navigation;
 
   function stop() {
     clearTimeout(timer);
@@ -53,7 +53,7 @@ export function initConversationSearch({ api, sessionId, openResult }) {
     navigation = controller;
     status.textContent = "대화 위치로 이동 중…";
     try {
-      const message = await openResult(result, controller.signal, { q: input.value, scope, scroll });
+      const message = await openResult(result, controller.signal);
       if (controller.signal.aborted) return;
       dialog.close();
       if (message) revealSearchHit(message);
@@ -73,11 +73,6 @@ export function initConversationSearch({ api, sessionId, openResult }) {
       const page = await api(`conversation-search?${query}`, undefined, { signal: controller.signal });
       if (request !== controller || !dialog.open) return;
       render(page.results);
-      if (restoreScroll !== null && (!page.pending || list.scrollHeight - list.clientHeight >= restoreScroll)) {
-        list.scrollTop = restoreScroll;
-        scroll = list.scrollTop;
-        restoreScroll = null;
-      }
       status.textContent = [
         page.results.length ? `${page.results.length}${page.limited ? "+" : ""}건` : "검색 결과 없음",
         page.pending ? `${page.pending}개 세션 기록 확인 중…` : "",
@@ -90,12 +85,11 @@ export function initConversationSearch({ api, sessionId, openResult }) {
     }
   }
 
-  function schedule(delay = 160, savedScroll = null) {
+  function schedule(delay = 160) {
     stop();
     navigation?.abort();
     navigation = null;
     const settings = { q: input.value.trim(), scope, sessionId: sessionId() || "" };
-    restoreScroll = savedScroll;
     const key = JSON.stringify([settings.q, scope, scope === "current" ? settings.sessionId : ""]);
     if (listKey !== key) {
       listKey = key;
@@ -125,14 +119,10 @@ export function initConversationSearch({ api, sessionId, openResult }) {
   function open() {
     if (!dialog.open) {
       if (document.querySelector("dialog[open]")) return;
-      if (nextState) {
-        paintScope(nextState.scope);
-        input.value = nextState.q;
-      }
+      if (!sessionId()) paintScope("all");
       dialog.showModal();
       list.scrollTop = scroll;
-      schedule(0, nextState?.scroll ?? null);
-      nextState = undefined;
+      schedule(0);
     }
     input.focus();
   }
@@ -166,7 +156,5 @@ export function initConversationSearch({ api, sessionId, openResult }) {
   });
   list.addEventListener("scroll", () => { if (dialog.open) scroll = list.scrollTop; });
   dialog.addEventListener("close", () => { stop(); navigation?.abort(); navigation = null; });
-  return { open, restore(state) {
-    if (typeof state?.q === "string" && ["all", "current"].includes(state.scope) && Number.isFinite(state.scroll)) nextState = state;
-  } };
+  return { open };
 }

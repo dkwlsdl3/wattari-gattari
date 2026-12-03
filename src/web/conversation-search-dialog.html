@@ -1,0 +1,14 @@
+  <dialog id="conversation-search" aria-labelledby="conversation-search-heading">
+    <div class="dialog-heading">
+      <h2 id="conversation-search-heading">대화 검색</h2>
+      <form method="dialog"><button>닫기</button></form>
+    </div>
+    <div class="conversation-search-scopes" role="group" aria-label="검색 범위">
+      <button type="button" data-search-scope="current" aria-pressed="true">현재 세션</button>
+      <button type="button" data-search-scope="all" aria-pressed="false">전체 세션</button>
+    </div>
+    <input type="search" aria-label="대화 검색어" aria-describedby="conversation-search-help" maxlength="200" placeholder="대화에 나온 단어를 입력하세요">
+    <small id="conversation-search-help" class="muted">검색창에서 Tab으로 범위를 전환하고 ↓로 결과를 선택합니다.</small>
+    <p id="conversation-search-status" role="status">대화에 나온 단어를 입력하세요.</p>
+    <div id="conversation-search-results" aria-label="대화 검색 결과"></div>
+  </dialog>

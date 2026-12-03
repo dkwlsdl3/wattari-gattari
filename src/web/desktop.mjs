@@ -1,14 +1,18 @@
 import { attachDesktop, createWindowManager } from "/wmkit/index.js";
 import { api } from "./api.mjs";
+import { initSettings } from "./settings.mjs";
+import { initConversationSearch } from "./conversation-search.mjs";
 
 const $ = selector => document.querySelector(selector);
 const surface = $("#desktop");
+const picker = $("#session-picker"), pickerSearch = $("#desktop-search"), pickerList = $("#picker-rows");
 const wm = createWindowManager({ historyLimit: 0, minVisible: 70 });
 const controller = attachDesktop(wm, surface, { keyboard: { historyShortcuts: false } });
 const creator = "new-session";
+const layoutKey = "waga:desktop-windows";
 const frames = new Map();
 let sessions = new Map(), localRows = [], remoteRows = [];
-let refreshing = false, pickerMode = "sessions", alertKey = "";
+let refreshing = false, pickerMode = "sessions", pickerSelection = null, alertKey = "";
 let appearance = { wallpaper: "milky-way", motion: true };
 
 function button(label, action) {
@@ -81,18 +85,20 @@ function showWindow(id, title, bounds) {
   element.append(titlebar, content);
   surface.append(element);
 
-  const { clientWidth, clientHeight } = surface;
-  const small = clientWidth < 650;
-  const inset = 24 + (frames.size % 5) * 22;
-  const minWidth = Math.min(clientWidth, 350), minHeight = Math.min(clientHeight, 225);
-  const width = Math.max(minWidth, Math.min(780, clientWidth - inset - 16));
-  const height = Math.max(minHeight, Math.min(610, clientHeight - inset - 16));
-  wm.open({
-    id, title, width, height, minWidth, minHeight,
-    x: Math.min(inset, clientWidth - width), y: Math.min(inset, clientHeight - height),
-    ...(bounds ?? {}),
-    ...(small ? { stage: "maximized" } : {}),
-  });
+  if (!wm.get(id)) {
+    const { clientWidth, clientHeight } = surface;
+    const small = clientWidth < 650;
+    const inset = 24 + (frames.size % 5) * 22;
+    const minWidth = Math.min(clientWidth, 350), minHeight = Math.min(clientHeight, 225);
+    const width = Math.max(minWidth, Math.min(780, clientWidth - inset - 16));
+    const height = Math.max(minHeight, Math.min(610, clientHeight - inset - 16));
+    wm.open({
+      id, title, width, height, minWidth, minHeight,
+      x: Math.min(inset, clientWidth - width), y: Math.min(inset, clientHeight - height),
+      ...(bounds ?? {}),
+      ...(small ? { stage: "maximized" } : {}),
+    });
+  }
   const detach = controller.attachWindow(id, element);
   frames.set(id, { frame, detach, element, title, caption });
   renderTaskbar();
@@ -104,11 +110,42 @@ function openSession(id, bounds) {
   showWindow(id, row ? titleOf(row) : id, bounds);
 }
 
+function restoreWindows() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(layoutKey));
+    if (!saved || !wm.hydrate(saved)) return;
+  } catch { return; }
+  if (wm.get(creator)) wm.close(creator);
+  for (const id of wm.getState().order) {
+    const row = sessions.get(id);
+    const title = row ? titleOf(row) : wm.get(id).title;
+    wm.update(id, { title });
+    showWindow(id, title);
+  }
+}
+
 function showSearchResult(entry) {
   if (!entry.searchReady || !entry.pendingSearch) return;
   entry.frame.contentWindow.postMessage({ type: "waga:show-search-result", ...entry.pendingSearch }, location.origin);
   entry.pendingSearch = undefined;
 }
+
+const conversationSearch = initConversationSearch({
+  api,
+  sessionId: () => {
+    const active = wm.getState().focusedId;
+    return active === creator ? null : active;
+  },
+  async openResult(result, signal) {
+    if (!sessions.has(result.sessionId)) await refreshSessions();
+    signal.throwIfAborted();
+    if (!sessions.has(result.sessionId)) throw new Error("대화가 있는 세션을 찾을 수 없습니다.");
+    openSession(result.sessionId);
+    const entry = frames.get(result.sessionId);
+    entry.pendingSearch = { messageId: result.id };
+    showSearchResult(entry);
+  },
+});
 
 function openCreator() { showWindow(creator, "새 세션"); }
 
@@ -123,19 +160,36 @@ wm.on("close", ({ window }) => {
 });
 wm.on("focus", () => { renderTaskbar(); updateActivity(); });
 document.addEventListener("visibilitychange", () => updateActivity());
+window.addEventListener("pagehide", () => {
+  try { sessionStorage.setItem(layoutKey, JSON.stringify(wm.serialize())); } catch {}
+});
+
+function highlightPicker(choice) {
+  pickerList.querySelector('[aria-selected="true"]')?.setAttribute("aria-selected", "false");
+  pickerSelection = choice?.dataset.choiceId ?? null;
+  if (!choice) { pickerSearch.removeAttribute("aria-activedescendant"); return; }
+  choice.setAttribute("aria-selected", "true");
+  pickerSearch.setAttribute("aria-activedescendant", choice.id);
+  choice.scrollIntoView({ block: "nearest" });
+}
 
 function renderPicker() {
-  const search = $("#desktop-search").value.trim().toLocaleLowerCase();
+  const search = pickerSearch.value.trim().toLocaleLowerCase();
   const rows = pickerMode === "windows"
     ? Array.from(frames, ([id, entry]) => ({ id, name: entry.title }))
     : Array.from(sessions.values(), row => ({ id: row.id, name: titleOf(row), workspace: row.workspace }));
   const choices = rows.filter(row => `${row.name} ${row.workspace ?? ""}`.toLocaleLowerCase().includes(search))
-    .map(row => {
+    .map((row, index) => {
       const choice = button(row.name, () => {
-        $("#session-picker").close();
+        picker.close();
         if (pickerMode === "windows") wm.focus(row.id);
         else openSession(row.id);
       });
+      choice.id = `window-choice-${index}`;
+      choice.dataset.choiceId = row.id;
+      choice.tabIndex = -1;
+      choice.setAttribute("role", "option");
+      choice.setAttribute("aria-selected", "false");
       if (row.workspace) {
         const workspace = document.createElement("small");
         workspace.textContent = row.workspace;
@@ -143,23 +197,23 @@ function renderPicker() {
       }
       return choice;
     });
-  if (!choices.length) {
-    const empty = document.createElement("p");
-    empty.className = "muted";
-    empty.textContent = pickerMode === "windows" ? "열린 창이 없습니다." : "조건에 맞는 세션이 없습니다.";
-    choices.push(empty);
-  }
-  $("#picker-rows").replaceChildren(...choices);
+  const empty = $("#picker-empty");
+  empty.hidden = choices.length > 0;
+  empty.textContent = pickerMode === "windows" ? "열린 창이 없습니다." : "조건에 맞는 세션이 없습니다.";
+  pickerList.replaceChildren(...choices);
+  highlightPicker(choices.find(choice => choice.dataset.choiceId === pickerSelection) ?? choices[0]);
 }
 
 function showPicker(mode) {
   pickerMode = mode;
-  const dialog = $("#session-picker");
   $("#picker-heading").textContent = mode === "windows" ? "창 전환" : "세션 열기";
-  $("#desktop-search").value = "";
+  pickerSearch.labels[0].textContent = mode === "windows" ? "창 검색" : "세션 검색";
+  pickerSelection = null;
+  pickerSearch.value = "";
   renderPicker();
-  if (!dialog.open) dialog.showModal();
-  $("#desktop-search").focus();
+  if (!picker.open) picker.showModal();
+  pickerSearch.setAttribute("aria-expanded", "true");
+  pickerSearch.focus();
 }
 
 function resizeWindow(code) {
@@ -175,11 +229,8 @@ function resizeWindow(code) {
 }
 
 function shortcut(code, shiftKey) {
-  if (!shiftKey && code === "KeyF") {
-    const active = frames.get(wm.getState().focusedId);
-    if (!active?.searchReady) return false;
-    active.frame.contentWindow.postMessage({ type: "waga:open-conversation-search" }, location.origin);
-  } else if (shiftKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(code)) resizeWindow(code);
+  if (!shiftKey && code === "KeyF") conversationSearch.open();
+  else if (shiftKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(code)) resizeWindow(code);
   else if (!shiftKey && code === "KeyN") openCreator();
   else if (!shiftKey && code === "KeyW") showPicker("windows");
   else if (!shiftKey && code === "KeyS") showPicker("sessions");
@@ -204,14 +255,6 @@ window.addEventListener("message", event => {
   if (type === "waga:search-ready") {
     entry.searchReady = true;
     showSearchResult(entry);
-  }
-  if (type === "waga:open-search-result" && typeof detail?.messageId === "string") {
-    if (sessions.has(detail.sessionId)) {
-      openSession(detail.sessionId);
-      const target = frames.get(detail.sessionId);
-      target.pendingSearch = { messageId: detail.messageId, searchState: detail.searchState };
-      showSearchResult(target);
-    } else entry.frame.contentWindow.postMessage({ type: "waga:search-unavailable" }, location.origin);
   }
   if (id !== creator) return;
   if (type === "waga:close-creator") wm.close(creator);
@@ -278,15 +321,18 @@ function previewWallpaper() {
 $("#choose-session").onclick = $("#open-first-session").onclick = () => showPicker("sessions");
 $("#choose-window").onclick = () => showPicker("windows");
 $("#new-window").onclick = openCreator;
-$("#close-picker").onclick = () => $("#session-picker").close();
-$("#desktop-search").oninput = renderPicker;
-$("#desktop-search").onkeydown = event => {
-  if (event.isComposing || !["Enter", "ArrowDown"].includes(event.key)) return;
-  const first = $("#picker-rows button");
-  if (!first) return;
+$("#close-picker").onclick = () => picker.close();
+picker.addEventListener("close", () => pickerSearch.setAttribute("aria-expanded", "false"));
+pickerSearch.oninput = () => { pickerSelection = null; renderPicker(); };
+pickerSearch.onkeydown = event => {
+  if (event.isComposing || !["Enter", "ArrowDown", "ArrowUp"].includes(event.key)) return;
+  const choices = [...pickerList.children];
+  const index = choices.findIndex(choice => choice.dataset.choiceId === pickerSelection);
+  if (index < 0) return;
   event.preventDefault();
-  if (event.key === "Enter") first.click();
-  else first.focus();
+  if (event.key === "Enter") { choices[index].click(); return; }
+  const offset = event.key === "ArrowDown" ? 1 : -1;
+  highlightPicker(choices[Math.max(0, Math.min(choices.length - 1, index + offset))]);
 };
 $("#wallpaper-settings").onclick = () => {
   $("#wallpaper").value = appearance.wallpaper;
@@ -307,15 +353,25 @@ $("#background-form").onsubmit = async event => {
   finally { event.submitter.disabled = false; }
 };
 
+const loadSettings = initSettings({ getItem: key => localStorage.getItem(key) }, {
+  api,
+  onSave() {
+    for (const { frame } of frames.values()) {
+      frame.contentWindow?.postMessage({ type: "waga:appearance-saved" }, location.origin);
+    }
+  },
+});
 try {
   const token = location.hash.slice(1);
   history.replaceState(null, "", location.pathname);
   if (token) await api("auth", { token });
+  void loadSettings();
   void api("desktop-appearance").then(saved => {
     appearance = saved;
     showWallpaper(saved.wallpaper, saved.motion);
   }).catch(error => { $("#background-status").textContent = error.message; });
   await refreshSessions();
+  restoreWindows();
   setInterval(() => { void refreshSessions(); }, 4000);
   document.addEventListener("visibilitychange", () => { void refreshSessions(); });
 } catch (error) { $("#desktop-connection").textContent = error.message; }

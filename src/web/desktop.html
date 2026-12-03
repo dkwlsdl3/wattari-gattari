@@ -20,7 +20,9 @@
       <button id="choose-session" type="button" aria-keyshortcuts="Alt+S">세션 열기 <kbd>Alt S</kbd></button>
       <button id="new-window" type="button" aria-keyshortcuts="Alt+N">새 세션 <kbd>Alt N</kbd></button>
       <button id="choose-window" type="button" aria-keyshortcuts="Alt+W">창 전환 <kbd>Alt W</kbd></button>
+      <button id="open-conversation-search" type="button" aria-keyshortcuts="Alt+F" aria-haspopup="dialog">대화 검색</button>
       <span id="desktop-connection" role="status">연결 중</span>
+      <button id="open-settings" type="button" aria-haspopup="dialog" disabled>설정</button>
       <button id="wallpaper-settings" type="button" aria-haspopup="dialog">배경 설정</button>
       <a class="classic-link" href="/list">목록 보기</a>
     </header>
@@ -46,9 +48,12 @@
       <button id="close-picker" type="button">닫기</button>
     </div>
     <label for="desktop-search">세션 검색</label>
-    <input id="desktop-search" type="search" placeholder="세션, 프로젝트, PC" autocomplete="off">
-    <div id="picker-rows"></div>
+    <input id="desktop-search" type="search" role="combobox" aria-controls="picker-rows" aria-autocomplete="list" aria-expanded="false" placeholder="세션, 프로젝트, PC" autocomplete="off">
+    <div id="picker-rows" role="listbox" aria-labelledby="picker-heading"></div>
+    <p id="picker-empty" class="muted" hidden></p>
   </dialog>
+  <!-- waga-settings-dialog -->
+  <!-- waga-search-dialog -->
   <dialog id="background-dialog" aria-labelledby="background-heading">
     <form id="background-form">
       <div class="desktop-dialog-heading">

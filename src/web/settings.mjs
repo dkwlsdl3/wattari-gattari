@@ -1,7 +1,7 @@
 import { initThemeSettings } from "./theme.mjs";
 import { initFontSettings } from "./fonts.mjs";
 
-export function initSettings(storage, { api, onColors, onFont }) {
+export function initSettings(storage, { api, onColors = () => {}, onFont = () => {}, onSave }) {
   const dialog = document.getElementById("settings-dialog");
   const form = document.getElementById("settings-form");
   const open = document.getElementById("open-settings");
@@ -55,6 +55,7 @@ export function initSettings(storage, { api, onColors, onFont }) {
     try {
       const { appearance } = await api("appearance", read());
       apply(appearance);
+      onSave?.();
       status.textContent = "";
       dialog.close();
     } catch (error) {

@@ -264,8 +264,16 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
     }
     return paths;
   }
-  const assets = new Map(await Promise.all([...ASSETS].map(async ([route, [file, type]]) =>
-    [route, { type, data: await fs.readFile(file instanceof URL ? file : new URL(`./web/${file}`, import.meta.url)) }])));
+  const [settingsDialog, searchDialog] = await Promise.all(["settings-dialog.html", "conversation-search-dialog.html"]
+    .map(file => fs.readFile(new URL(`./web/${file}`, import.meta.url), "utf8")));
+  const assets = new Map(await Promise.all([...ASSETS].map(async ([route, [file, type]]) => {
+    const url = file instanceof URL ? file : new URL(`./web/${file}`, import.meta.url);
+    const data = type.startsWith("text/html")
+      ? (await fs.readFile(url, "utf8")).replace("<!-- waga-settings-dialog -->", () => settingsDialog)
+        .replace("<!-- waga-search-dialog -->", () => searchDialog)
+      : await fs.readFile(url);
+    return [route, { type, data }];
+  })));
   const wmkit = new URL("./", import.meta.resolve("@surdeddd/wmkit"));
   for (const entry of await fs.readdir(wmkit, { withFileTypes: true })) {
     if (!entry.isFile() || (entry.name !== "index.js" && !/^chunk-[A-Z0-9]+\.js$/.test(entry.name))) continue;

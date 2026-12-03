@@ -3,9 +3,9 @@
   --desk-panel:#151b2b;--desk-glass:#111828e8;--desk-accent:#abc3f7;
 }
 .desktop-page{color:var(--desk-fg);background:#090d17;isolation:isolate}
-.desktop-page button{color:inherit;border-color:var(--desk-border);background:#e8efff0b}
-.desktop-page button:hover{background:#e8efff1f;border-color:#bbd0ff64}
-.desktop-page .primary{background:#6686c955;border-color:#abc3f788}
+.desktop-page button:where(:not(:is(#settings-dialog,#conversation-search) *)){color:inherit;border-color:var(--desk-border);background:#e8efff0b}
+.desktop-page button:where(:not(:is(#settings-dialog,#conversation-search) *)):hover{background:#e8efff1f;border-color:#bbd0ff64}
+.desktop-page .primary:where(:not(#settings-dialog *)){background:#6686c955;border-color:#abc3f788}
 .desktop-page kbd{font:11px var(--font-code);color:var(--desk-muted);white-space:nowrap}
 .desktop-wallpaper{position:fixed;z-index:-1;inset:0;overflow:hidden;pointer-events:none;background:radial-gradient(ellipse at 63% 42%,#242f53,#080d1c 72%)}
 .desktop-wallpaper::before,.desktop-wallpaper::after{content:"";position:absolute;inset:-5%}
@@ -68,15 +68,17 @@
   .desktop-bottom-edge:is(:hover,:has(:focus-visible)) .desktop-bottom-bar{background:var(--desk-glass);border-color:var(--desk-border);backdrop-filter:blur(16px);pointer-events:auto}
   #wallpaper-credit{pointer-events:auto}
 }
-.desktop-page dialog{width:min(465px,calc(100vw - 28px));color:var(--desk-fg);background:var(--desk-panel);border-color:var(--desk-border)}
+.desktop-page dialog:where(:not(#settings-dialog,#conversation-search)){width:min(465px,calc(100vw - 28px));color:var(--desk-fg);background:var(--desk-panel);border-color:var(--desk-border)}
 .desktop-page dialog::backdrop{background:#04081799}
 .desktop-dialog-heading{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .desktop-dialog-heading h2{margin:0}
 #desktop-search,#wallpaper{width:100%}
 #picker-rows{max-height:min(52vh,435px);overflow:auto;margin:12px 0 0}
 #picker-rows button{display:block;width:100%;text-align:left;margin-bottom:5px}
+#picker-rows [aria-selected=true]{background:#7297dc49;border-color:#b0c9fb90}
 #picker-rows button small{display:block;color:var(--desk-muted);overflow:hidden;text-overflow:ellipsis}
 .motion-option{display:flex;align-items:center;gap:8px;font-size:14px}
+#wallpaper-motion{flex:none;width:16px;height:16px;margin:0}
 #background-status{font-size:12px;color:#f4bcb0}
 @media(max-width:650px){
   .desktop-toolbar{padding:6px 8px;gap:5px}.desktop-toolbar kbd,.desktop-key-hint{display:none}
