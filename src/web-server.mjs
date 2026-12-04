@@ -47,6 +47,7 @@ const ASSETS = new Map([
   ["/claude-icon.svg", ["claude-icon.svg", "image/svg+xml"]],
   ["/provider-icon.mjs", ["provider-icon.mjs", "text/javascript; charset=utf-8"]],
   ["/galaxy-3.4.0.min.js", ["vendor/galaxy-3.4.0.min.js", "text/javascript; charset=utf-8"]],
+  ["/afterlight-engine.mjs", ["vendor/afterlight-engine.mjs", "text/javascript; charset=utf-8"]],
   ["/milky-way.jpg", ["milky-way.jpg", "image/jpeg"]],
   ["/api.mjs", ["api.mjs", "text/javascript; charset=utf-8"]],
   ["/drafts.mjs", ["drafts.mjs", "text/javascript; charset=utf-8"]],

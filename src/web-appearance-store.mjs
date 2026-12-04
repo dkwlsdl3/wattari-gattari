@@ -8,7 +8,7 @@ const colorFields = ["bg", "panel", "text", "muted", "accent", "success", "alert
 const desktopDefaults = { wallpaper: "nebula", motion: true };
 
 function desktopAppearance(value) {
-  if (!["nebula", "milky-way", "night", "plain"].includes(value?.wallpaper) || typeof value.motion !== "boolean") {
+  if (!["nebula", "milky-way", "night", "plain", "afterlight"].includes(value?.wallpaper) || typeof value.motion !== "boolean") {
     throw Object.assign(new Error("배경 화면 설정을 확인해 주세요."), { status: 400 });
   }
   return { wallpaper: value.wallpaper, motion: value.motion };

@@ -29,6 +29,12 @@ The web workspace nebula uses the GalaxyJS 3.4.0 browser distribution:
 - Copyright (c) 2024 GalaxyJS Team
 - MIT License (included in `src/web/vendor/galaxy-LICENSE.txt`)
 
+The web workspace spiral galaxy uses the Afterlight renderer:
+
+- https://github.com/baney75/afterlight/blob/6f7616d413b985bee66a53f68e1d8bc47ddf5ec7/src/engine.js
+- Copyright (c) 2026 Donovan Baney
+- MIT License (included in `src/web/vendor/afterlight-LICENSE.txt`)
+
 The web conversation uses markdown-it 15.0.3 and Highlight.js browser assets 11.12.0:
 
 - https://github.com/markdown-it/markdown-it — MIT License

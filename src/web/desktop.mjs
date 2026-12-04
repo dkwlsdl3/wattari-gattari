@@ -18,7 +18,7 @@ const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 let sessions = new Map(), localRows = [], remoteRows = [];
 let localHostName = "", localPcName = "";
 let refreshing = false, pickerMode = "sessions", pickerSelection = null, alertKey = "";
-let appearance = { wallpaper: "nebula", motion: true }, nebula;
+let appearance = { wallpaper: "nebula", motion: true }, nebula, afterlight;
 
 function button(label, action) {
   const item = document.createElement("button");
@@ -415,12 +415,41 @@ function syncNebula() {
   }).catch(() => { /* The CSS background is also the static fallback. */ });
 }
 
-reducedMotion.addEventListener("change", syncNebula);
+function syncAfterlight() {
+  const surface = $("#afterlight-surface");
+  if (document.body.dataset.wallpaper !== "afterlight") {
+    if (afterlight) {
+      afterlight.destroy();
+      afterlight = undefined;
+      surface.replaceChildren();
+    }
+    return;
+  }
+  const paused = () => document.body.dataset.motion !== "true" || reducedMotion.matches;
+  if (afterlight) {
+    afterlight.update({ paused: paused() });
+    return;
+  }
+  void import("/afterlight-engine.mjs").then(({ createEngine }) => {
+    if (afterlight || document.body.dataset.wallpaper !== "afterlight") return;
+    const canvas = document.createElement("canvas");
+    surface.append(canvas);
+    // Only mount the renderer. The upstream page wires pointer and keyboard input separately.
+    afterlight = createEngine(canvas, { state: { speed: 0.3, intensity: 0.55, paused: paused() } });
+  }).catch(() => surface.replaceChildren());
+}
+
+function syncWallpaper() {
+  syncNebula();
+  syncAfterlight();
+}
+
+reducedMotion.addEventListener("change", syncWallpaper);
 document.addEventListener("visibilitychange", syncNebula);
 function showWallpaper(wallpaper, motion) {
   document.body.dataset.wallpaper = wallpaper;
   document.body.dataset.motion = String(motion);
-  syncNebula();
+  syncWallpaper();
 }
 
 function previewWallpaper() {

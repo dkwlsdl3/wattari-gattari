@@ -20,10 +20,14 @@
 }
 @keyframes wallpaper-drift{from{transform:translate3d(-1.3%,-.8%,0) scale(1.03)}to{transform:translate3d(1.4%,.9%,0) scale(1.12)}}
 @keyframes wallpaper-stars{from{opacity:.24;transform:translate3d(-.3%,0,0)}to{opacity:.72;transform:translate3d(.9%,-.9%,0)}}
-[data-wallpaper]:not([data-wallpaper="milky-way"]) .desktop-wallpaper::before,[data-wallpaper="plain"] .desktop-wallpaper::after{display:none}
+[data-wallpaper]:not([data-wallpaper="milky-way"]) .desktop-wallpaper::before,
+:is([data-wallpaper="plain"],[data-wallpaper="afterlight"]) .desktop-wallpaper::after{display:none}
 [data-wallpaper="nebula"] .desktop-wallpaper{background:radial-gradient(ellipse at 24% 33%,#433268a6,transparent 57%),radial-gradient(ellipse at 74% 64%,#27345abd,transparent 57%),#080b19}
 #nebula-surface{position:absolute;top:0;left:0;width:50%;height:50%}
 #nebula-surface canvas{position:absolute;top:0;left:0;width:200%!important;height:200%!important}
+[data-wallpaper="afterlight"] .desktop-wallpaper{background:#080b19}
+#afterlight-surface{position:absolute;inset:0;transform:translate(8%,-6%) scale(1.2);opacity:.72}
+#afterlight-surface canvas{display:block;width:100%;height:100%}
 [data-wallpaper="plain"] .desktop-wallpaper{background:#141b2a}
 [data-wallpaper]:not([data-wallpaper="milky-way"]) #wallpaper-credit{display:none}
 [data-motion="false"] .desktop-wallpaper::before,[data-motion="false"] .desktop-wallpaper::after{animation:none}
