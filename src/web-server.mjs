@@ -48,6 +48,9 @@ const ASSETS = new Map([
   ["/provider-icon.mjs", ["provider-icon.mjs", "text/javascript; charset=utf-8"]],
   ["/galaxy-3.4.0.min.js", ["vendor/galaxy-3.4.0.min.js", "text/javascript; charset=utf-8"]],
   ["/afterlight-engine.mjs", ["vendor/afterlight-engine.mjs", "text/javascript; charset=utf-8"]],
+  ["/cosmos-wallpaper.mjs", ["cosmos-wallpaper.mjs", "text/javascript; charset=utf-8"]],
+  ["/cosmos-nebula.mjs", ["cosmos-nebula.mjs", "text/javascript; charset=utf-8"]],
+  ["/cosmos-radial-noise.png", ["vendor/cosmos-radial-noise.png", "image/png"]],
   ["/milky-way.jpg", ["milky-way.jpg", "image/jpeg"]],
   ["/api.mjs", ["api.mjs", "text/javascript; charset=utf-8"]],
   ["/drafts.mjs", ["drafts.mjs", "text/javascript; charset=utf-8"]],
@@ -344,6 +347,13 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
   for (const entry of await fs.readdir(wmkit, { withFileTypes: true })) {
     if (!entry.isFile() || (entry.name !== "index.js" && !/^chunk-[A-Z0-9]+\.js$/.test(entry.name))) continue;
     assets.set(`/wmkit/${entry.name}`, { type: "text/javascript; charset=utf-8", data: await fs.readFile(new URL(entry.name, wmkit)) });
+  }
+  const cosmos = fileURLToPath(new URL("./", import.meta.resolve("@eluvade/cosmos")));
+  for (const entry of await fs.readdir(cosmos, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(".js")) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    const route = `/cosmos/${path.relative(cosmos, file).split(path.sep).join("/")}`;
+    assets.set(route, { type: "text/javascript; charset=utf-8", data: await fs.readFile(file) });
   }
   const jobs = new Map(), previews = new Map(), attention = new Map();
   let viewOrder = new Map();

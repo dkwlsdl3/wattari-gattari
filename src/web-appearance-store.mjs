@@ -6,9 +6,11 @@ import { defaultWagaSettingsPath } from "./waga-settings.mjs";
 const fontFields = ["bodyFamily", "bodySize", "bodySpacing", "codeFamily", "codeSize", "codeSpacing"];
 const colorFields = ["bg", "panel", "text", "muted", "accent", "success", "alert"];
 const desktopDefaults = { wallpaper: "nebula", motion: true };
+const wallpapers = new Set(["nebula", "milky-way", "night", "plain", "afterlight",
+  "cosmos-black-hole", "cosmos-galaxy", "cosmos-nebula"]);
 
 function desktopAppearance(value) {
-  if (!["nebula", "milky-way", "night", "plain", "afterlight"].includes(value?.wallpaper) || typeof value.motion !== "boolean") {
+  if (!wallpapers.has(value?.wallpaper) || typeof value.motion !== "boolean") {
     throw Object.assign(new Error("배경 화면 설정을 확인해 주세요."), { status: 400 });
   }
   return { wallpaper: value.wallpaper, motion: value.motion };
