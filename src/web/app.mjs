@@ -33,7 +33,7 @@ let sessions = [], refreshing = false, ready = false;
 let remoteHosts = [], hostView = "", refreshingHosts = false;
 let createOperationId = "";
 let sending = false, activityTimer, streamWarning = "";
-let directSessionId = paneSession ?? "", composerRecipient = "", composerSession, previewKey = "", previewIdentity = "", warning = "";
+let directSessionId = paneSession ?? "", composerRecipient = "", composerSession, promptHistory, previewKey = "", previewIdentity = "", warning = "";
 let browserStorage; try { browserStorage = localStorage; } catch {}
 const histories = new Map(), drafts = new DraftStore(browserStorage);
 const serverDrafts = new ServerDraftStore({
@@ -44,6 +44,7 @@ const serverDrafts = new ServerDraftStore({
   changed(id, restored) {
     if (inputSession()?.id !== id) return;
     if (restored) {
+      promptHistory = undefined;
       $("#message").value = serverDrafts.get(id);
       resizeComposer();
     }
@@ -279,6 +280,8 @@ const inputSession = () => session()?.canControl ? session() : null;
 const sessionRoute = row => row.hostId
   ? `hosts/${encodeURIComponent(row.hostId)}/sessions/${encodeURIComponent(row.nativeSessionId)}`
   : `sessions/${encodeURIComponent(row.id)}`;
+const readSessionHistory = (row, cursor, signal) => api(
+  `${sessionRoute(row)}/messages${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, undefined, { signal });
 function draftRoute(id) {
   const selected = findSession(id);
   if (!selected) throw new Error("초안 대상 세션의 연결을 확인해 주세요.");
@@ -472,6 +475,7 @@ function renderDetail() {
   const draftChanged = composerSession !== draftSession;
   if (draftChanged) {
     composerSession = draftSession;
+    promptHistory = undefined;
     $("#message").value = draftSession ? serverDrafts.load(draftSession, drafts.get(composerRecipient) ?? "") : "";
   }
   $("#message").disabled = !draftSession;
@@ -709,7 +713,7 @@ async function loadHistory(older = false, streamedPage) {
     if (histories.size > 20) histories.delete(histories.keys().next().value);
   }
   const isCurrent = () => session()?.id === selected.id && session()?.cwd === selected.cwd && (!anchor || anchoredHistory === anchor);
-  const readPage = cursor => api(`${sessionRoute(selected)}/messages${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
+  const readPage = cursor => readSessionHistory(selected, cursor);
   const showSkipped = page => { if (page.skipped && isCurrent()) notice("일부 로그 항목을 읽지 못했습니다."); };
   const showError = error => { if (isCurrent()) notice(`대화 조회 실패: ${error.message}`); };
   current.lastReadAt = Date.now();
@@ -1228,6 +1232,7 @@ window.addEventListener("storage", event => {
   renderAttachment();
 });
 $("#message").addEventListener("input", () => {
+  promptHistory = undefined;
   resizeComposer();
   serverDrafts.set(inputSession()?.id, $("#message").value);
 });
@@ -1237,7 +1242,57 @@ window.addEventListener("beforeunload", event => {
   event.preventDefault();
   event.returnValue = "";
 });
+const userInputs = rows => rows.filter(row => row.role === "user" && row.text?.trim()).reverse();
+async function recallPrompt(event) {
+  const input = event.currentTarget, selected = inputSession();
+  const step = event.key === "ArrowUp" ? 1 : -1;
+  if (!selected || sending || event.defaultPrevented || event.isComposing
+    || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+    || (!promptHistory && (input.value || step < 0))) return;
+  event.preventDefault();
+  if (!promptHistory) {
+    const history = histories.get(`${selected.id}:${selected.cwd}`);
+    promptHistory = {
+      entries: userInputs(history?.messages ?? []), index: -1,
+      cursor: history?.loaded ? history.nextCursor ?? null : "", visited: new Set(),
+    };
+  }
+  const browse = promptHistory, next = browse.index + step;
+  if (browse.loading) return;
+  if (next >= browse.entries.length && browse.cursor !== null) {
+    browse.loading = true;
+    const signal = AbortSignal.timeout(10_000);
+    try {
+      while (next >= browse.entries.length && browse.cursor !== null && !browse.visited.has(browse.cursor)) {
+        const cursor = browse.cursor;
+        const page = await readSessionHistory(selected, cursor, signal);
+        if (promptHistory !== browse || sending) return;
+        browse.visited.add(cursor);
+        browse.cursor = page.nextCursor ?? null;
+        const known = new Set(browse.entries.map(row => row.id));
+        browse.entries.push(...userInputs(page.messages).filter(row => !known.has(row.id)));
+      }
+    } catch (error) {
+      if (promptHistory === browse) notice(`이전 입력 조회 실패: ${error.message}`);
+      return;
+    } finally { browse.loading = false; }
+  }
+  if (next >= browse.entries.length) {
+    if (browse.index === -1) promptHistory = undefined;
+    return;
+  }
+  browse.index = next;
+  const text = browse.entries[next]?.text ?? "";
+  input.value = selected.provider === "claude" ? readableClaudeInput(text) : text;
+  input.setSelectionRange(input.value.length, input.value.length);
+  if (next < 0) promptHistory = undefined;
+  resizeComposer();
+}
 $("#message").addEventListener("keydown", event => {
+  if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+    void recallPrompt(event);
+    return;
+  }
   if (event.key === "Escape" && paneActive && !sending && $("#session-status").dataset.state === "working"
     && !event.defaultPrevented && !event.isComposing
     && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
@@ -1294,7 +1349,10 @@ $("#query-form").addEventListener("submit", async event => {
       void serverDrafts.flush(id);
     }
     if (recipient === recipientKey()) {
-      if (input.value === text) input.value = serverDrafts.get(id);
+      if (input.value === text) {
+        promptHistory = undefined;
+        input.value = serverDrafts.get(id);
+      }
       renderAttachmentList();
       resizeComposer();
     }
