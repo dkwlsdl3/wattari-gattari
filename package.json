@@ -41,7 +41,7 @@
     "node-pty": "1.1.0",
     "sortablejs": "1.15.7",
     "string-width": "8.3.0",
-    "ws": "^8.18.3"
+    "ws": "^8.23.0"
   },
   "allowScripts": {
     "node-pty@1.1.0": true
