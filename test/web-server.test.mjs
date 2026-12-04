@@ -6,6 +6,7 @@ import http from "node:http";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { startWebServer, serveWeb } from "../src/web-server.mjs";
 import { SessionBridge } from "../src/session-bridge.mjs";
@@ -317,6 +318,18 @@ test("file previews read tracked files within the session workspace and explicit
   assert.equal(source.headers.get("content-type"), "text/plain; charset=utf-8");
   assert.equal(source.headers.get("x-waga-preview-language"), "bash");
   assert.equal(await source.text(), code);
+
+  const installed = fileURLToPath(new URL("../src/web/app.mjs", import.meta.url));
+  const publicAlias = path.join(root, "설치본.mjs");
+  await fs.symlink(installed, publicAlias);
+  const publicSource = await f.get(route(publicAlias));
+  assert.equal(publicSource.status, 200);
+  assert.equal(publicSource.headers.get("x-waga-preview-language"), "javascript");
+  assert.equal(await publicSource.text(), await fs.readFile(installed, "utf8"));
+  const published = await f.get("/api/file-preview?asset=%2Fformat.mjs");
+  assert.equal(published.status, 200);
+  assert.equal(await published.text(), await (await f.get("/format.mjs")).text());
+  assert.equal((await f.get("/api/file-preview?asset=%2Funknown.mjs")).status, 404);
 
   const projectImage = await f.get(route(icon, parentSession.id));
   assert.equal(projectImage.status, 200);
@@ -943,6 +956,8 @@ test("web exposes dock usage labels and observation time without provider creden
 
 test("web global sessions keep the owning PC even when native IDs and names match", async t => {
   let now = 0, reachable = true;
+  const previewFile = "/mnt/c/Pictures/windows screenshot.png";
+  const previewData = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   const older = { id:"older", name:"Older PC", ssh:"user@older", command:"waga" };
   const current = { id:"current", name:"Current PC", ssh:"user@current", command:"waga" };
   const slow = { id:"slow", name:"Slow PC", ssh:"user@slow", command:"waga" };
@@ -956,13 +971,19 @@ test("web global sessions keep the owning PC even when native IDs and names matc
     remoteQuery: async host => {
       if (host.id === slow.id) await slowResult.promise;
       if (!reachable && host.id === current.id) throw Error("offline");
-      return { sessions:[session], warnings:[], openSession:true, webHistory:host.id === current.id };
+      return { sessions:[session], warnings:[], openSession:true, webHistory:host.id === current.id, webFilePreview:host.id === current.id };
     },
     remoteHistory: async (host, nativeId, options) => {
       calls.push([host.id, nativeId, options.cursor]);
       if (options.cursor === "before-tools") return { sessionId:nativeId, nextCursor:"before-output", messages:[message] };
       if (options.cursor === "before-output") return { sessionId:nativeId, nextCursor:null, messages:[{ id:"prompt", role:"user", text:"Current PC prompt" }] };
       return { sessionId:nativeId, nextCursor:null, messages:[message] };
+    },
+    remoteFilePreview: async (host, nativeId, file) => {
+      assert.equal(host.id, current.id);
+      assert.equal(nativeId, session.id);
+      assert.equal(file, previewFile);
+      return previewData;
     },
   });
   const route = id => `/api/hosts/${id}/sessions/${encodeURIComponent(session.id)}`;
@@ -973,6 +994,13 @@ test("web global sessions keep the owning PC even when native IDs and names matc
   assert.equal(hosts.find(host => host.id === slow.id).status, "unknown");
   assert.equal((await f.get(`${route("older")}/messages`)).status, 409);
   assert.equal((await f.get(`${route("unknown")}/messages`)).status, 404);
+  const previewRoute = hostId => `${route(hostId)}/file-preview?${new URLSearchParams({ path: previewFile })}`;
+  assert.equal((await f.request(previewRoute("current"))).status, 401);
+  assert.equal((await f.get(previewRoute("older"))).status, 409);
+  const image = await f.get(previewRoute("current"));
+  assert.equal(image.status, 200);
+  assert.equal(image.headers.get("content-type"), "image/png");
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), previewData);
   const history = await (await f.get(`${route("current")}/messages?cursor=opaque`)).json();
   assert.deepEqual(history.messages, [message]);
   assert.deepEqual(calls, [["current", session.id, "opaque"]]);

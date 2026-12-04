@@ -582,8 +582,10 @@ function renderConversation() {
   previewIdentity = identity; previewKey = key;
   if (changed) transcript.replaceChildren();
   const existing = new Map([...transcript.children].map(node => [node.dataset.messageId, node]));
-  const fileSessionId = selected?.hostId ? undefined : selected?.id;
-  const formatAssistant = text => formatMarkdown(text, fileSessionId);
+  const previewHref = selected && (file => selected.hostId
+    ? `/api/${sessionRoute(selected)}/file-preview?${new URLSearchParams({ path: file })}`
+    : `/api/file-preview?${new URLSearchParams({ path: file, session: selected.id })}`);
+  const formatAssistant = text => formatMarkdown(text, previewHref);
   const ordered = [];
   if (history?.nextCursor) {
     const older = existing.get("older") || el("button", undefined, "older-messages");
@@ -655,7 +657,7 @@ function renderConversation() {
       if (item.role === "assistant") renderFormatted(message, item.text, formatAssistant);
       else if (message.textContent !== item.text) {
         message.textContent = item.text;
-        if (item.role === "user") renderMessagePreviews(message, pngPreviewLinks(item.text, fileSessionId));
+        if (item.role === "user") renderMessagePreviews(message, pngPreviewLinks(item.text, selected?.hostId ? undefined : previewHref));
       }
       const label = bubble.querySelector(":scope > small");
       const caption = `${item.label}${validTime ? ` · ${timestamp.toLocaleTimeString("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hour12: false })}` : ""}`;
@@ -1051,7 +1053,10 @@ $("#transcript").addEventListener("click", async event => {
   previewRequest = controller;
   try {
     const response = await fetch(link.href, { signal: controller.signal });
-    if (!response.ok) throw new Error(`미리보기를 열 수 없습니다 (${response.status}).`);
+    if (!response.ok) {
+      const issue = await response.json().catch(() => null);
+      throw new Error(issue?.error?.message ?? `미리보기를 열 수 없습니다 (${response.status}).`);
+    }
     const file = await response.blob();
     if (controller.signal.aborted) return;
     if (file.type.startsWith("image/")) {

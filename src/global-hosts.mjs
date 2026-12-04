@@ -7,6 +7,7 @@ import { shellCommand } from "./tmux-workspace.mjs";
 
 const execute = promisify(execFile);
 const invalid = message => Object.assign(new Error(message), { code: "INVALID_HOSTS" });
+export const webFileNotFoundExit = 4;
 
 export function validateHosts(config) {
   if (config?.version !== 1 || !Array.isArray(config.hosts) || config.hosts.length > 16) throw invalid("hosts requires version 1 and at most 16 hosts");
@@ -111,11 +112,22 @@ export async function queryHostHistory(host, sessionId, { cursor, signal, run = 
   return page;
 }
 
+export async function queryHostFilePreview(host, sessionId, filename, { limit, signal, run = execute }) {
+  const spec = remoteCommand(host, { args: ["web-file-preview", sessionId, filename] });
+  try {
+    const { stdout } = await run(spec.command, spec.args, { encoding: "buffer", maxBuffer: limit, timeout: 10_000, killSignal: "SIGKILL", signal });
+    return stdout;
+  } catch (error) {
+    if (error.code === webFileNotFoundExit) throw Object.assign(new Error("원격 PC에서 미리 볼 수 있는 파일을 찾을 수 없습니다."), { status: 404 });
+    throw Object.assign(new Error("원격 파일을 가져오지 못했습니다. PC 연결 상태를 확인해 주세요."), { status: 502 });
+  }
+}
+
 export function validateHostStatus(data) {
   if (data?.host !== undefined && !['pc', 'wsl', 'vm'].includes(data.host?.type)) throw invalid('Remote status returned invalid PC type');
   if (data?.release && ((data.release.installedRevision !== null && typeof data.release.installedRevision !== 'string')
     || !Array.isArray(data.release.docks) || data.release.docks.some(dock => !dock || (dock.revision !== null && typeof dock.revision !== 'string')))) throw invalid('Remote status returned invalid release information');
   if (!(data?.sessions === null && data?.release) && (!Array.isArray(data?.sessions) || data.sessions.some(s => !s || typeof s.id !== "string" || typeof s.cwd !== "string" || typeof s.name !== "string"))) throw invalid("Remote list returned invalid sessions");
   if (!Array.isArray(data.warnings ?? []) || data.warnings?.some(w => !w || typeof w.message !== "string")) throw invalid("Remote list returned invalid warnings");
-  return { sessions: data.sessions, warnings: data.warnings ?? [], ...(data.release ? { release: data.release } : {}), ...(data.host ? { host: data.host } : {}), ...(data.openSession === true ? { openSession: true } : {}), ...(data.createSession === true ? { createSession: true } : {}), ...(data.renameSession === true ? { renameSession: true } : {}), ...(data.claudeHistory === true ? { claudeHistory: true } : {}), ...(data.codexHistory === true ? { codexHistory: true } : {}), ...(data.claudeRestart === true ? { claudeRestart: true } : {}), ...(data.webHistory === true ? { webHistory: true } : {}), ...(data.webInput === true ? { webInput: true } : {}) };
+  return { sessions: data.sessions, warnings: data.warnings ?? [], ...(data.release ? { release: data.release } : {}), ...(data.host ? { host: data.host } : {}), ...(data.openSession === true ? { openSession: true } : {}), ...(data.createSession === true ? { createSession: true } : {}), ...(data.renameSession === true ? { renameSession: true } : {}), ...(data.claudeHistory === true ? { claudeHistory: true } : {}), ...(data.codexHistory === true ? { codexHistory: true } : {}), ...(data.claudeRestart === true ? { claudeRestart: true } : {}), ...(data.webHistory === true ? { webHistory: true } : {}), ...(data.webInput === true ? { webInput: true } : {}), ...(data.webFilePreview === true ? { webFilePreview: true } : {}) };
 }

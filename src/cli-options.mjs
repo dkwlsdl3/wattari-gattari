@@ -1,6 +1,6 @@
 import { isNativeSessionId } from "./bridge/session-target.mjs";
 
-const COMMANDS = new Set(["update", "host-status", "history", "web-terminal", "web-input-file", "plan", "run", "serve", "list", "agents", "send", "ask", "result", "open", "overview", "tmux-agents-view", "doctor", "help"]);
+const COMMANDS = new Set(["update", "host-status", "history", "web-terminal", "web-input-file", "web-file-preview", "plan", "run", "serve", "list", "agents", "send", "ask", "result", "open", "overview", "tmux-agents-view", "doctor", "help"]);
 const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60 * 1_000;
 const DEFAULT_REPLY_TIMEOUT_MS = 3 * 60 * 1_000;
 
@@ -93,6 +93,11 @@ export function parseCliArgs(args) {
   if (options.command === "web-terminal") {
     options.target = positional.shift();
     if (!isNativeSessionId(options.target) || positional.length) throw invalid("web-terminal requires an exact native session ID");
+  } else if (options.command === "web-file-preview") {
+    [options.target, options.file] = positional;
+    if (positional.length !== 2 || !isNativeSessionId(options.target) || !options.file.startsWith("/")) {
+      throw invalid("web-file-preview requires an exact native session ID and an absolute file path");
+    }
   } else if (options.command === "history") {
     options.target = positional.shift();
     if (!/^(claude|codex):[^\s\x00-\x1f\x7f]{1,256}$/.test(options.target ?? "") || positional.length) throw invalid("history requires a full provider-prefixed session ID");

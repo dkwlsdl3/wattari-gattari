@@ -21,11 +21,11 @@ import { RequestStore } from "./request-store.mjs";
 import { SessionBridge } from "./session-bridge.mjs";
 import { MessageDelivery } from './message-delivery.mjs';
 import { enterSessionDock } from "./session-dock.mjs";
-import { loadHosts, remoteCommand, runRemoteCommand } from "./global-hosts.mjs";
+import { loadHosts, remoteCommand, runRemoteCommand, webFileNotFoundExit } from "./global-hosts.mjs";
 import { TmuxWorkspace } from "./tmux-workspace.mjs";
 import { WagaSettingsStore } from "./waga-settings.mjs";
 import { runWorkflow } from "./workflow-runtime.mjs";
-import { serveWeb } from "./web-server.mjs";
+import { readWebFilePreview, serveWeb } from "./web-server.mjs";
 import { sharedNativeTerminal } from "./web-native-terminal.mjs";
 import { relayNativeTerminal } from "./web-remote-terminal.mjs";
 import { attachmentDirectory, messageFileName, messageFilePrompt, readWebUpload, storeWebUpload } from "./web-upload.mjs";
@@ -165,7 +165,7 @@ export async function runCli(args = process.argv.slice(2), {
     finally { process.removeListener("SIGINT", stop); process.removeListener("SIGTERM", stop); }
   }
   const nativeBridge = bridge === null;
-  bridge ??= defaultBridge({ autoStartDaemon: !['serve', 'plan', 'send', 'list', 'host-status', 'history', 'web-terminal', 'web-input-file'].includes(options.command) && !options.async });
+  bridge ??= defaultBridge({ autoStartDaemon: !['serve', 'plan', 'send', 'list', 'host-status', 'history', 'web-terminal', 'web-input-file', 'web-file-preview'].includes(options.command) && !options.async });
   if (nativeBridge) delivery ??= new MessageDelivery({ store: new RequestStore(), bridge });
 
   const cwd = path.resolve(options.cwd ?? process.cwd());
@@ -256,12 +256,23 @@ export async function runCli(args = process.argv.slice(2), {
       const data = await readWebUpload(stdin);
       const file = await storeWebUpload(attachmentDirectory(), messageFileName, data);
       stdout.write(`${JSON.stringify({ path: file, deliveryText: messageFilePrompt(file) })}\n`);
+    } else if (options.command === "web-file-preview") {
+      const { sessions } = await bridge.discover({});
+      const session = sessions.find(row => row.id === options.target);
+      if (!session) return webFileNotFoundExit;
+      try {
+        const { data } = await readWebFilePreview(options.file, { findSession: () => session });
+        stdout.write(data);
+      } catch (error) {
+        if (error.status === 404) return webFileNotFoundExit;
+        throw error;
+      }
     } else if (options.command === 'host-status') {
       const release = await describeRelease();
       let data;
       try { data = await bridge.discover({}); }
       catch (error) { data = { sessions: null, warnings: [{ provider: 'waga', message: error.message }] }; }
-      stdout.write(`${JSON.stringify({ ...data, release, openSession: true, createSession: true, renameSession: true, claudeHistory: true, codexHistory: true, claudeRestart: true, webHistory: true, webInput: true, host: { type: os.release().toLowerCase().includes('microsoft') ? 'wsl' : 'pc' } })}\n`);
+      stdout.write(`${JSON.stringify({ ...data, release, openSession: true, createSession: true, renameSession: true, claudeHistory: true, codexHistory: true, claudeRestart: true, webHistory: true, webInput: true, webFilePreview: true, host: { type: os.release().toLowerCase().includes('microsoft') ? 'wsl' : 'pc' } })}\n`);
     }
     else if (options.command === "serve") return await web({ bridge, cwd, filterCwd: options.cwd ? cwd : undefined, port: options.port, output: stdout, orderStore });
     else if (options.command === "help") stdout.write(`${usage()}\n`);

@@ -1,4 +1,5 @@
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { DockOrderStore } from "./dock-order.mjs";
 import { applyOverviewOrder, reconcileOverviewOrder, moveOverviewSession, formatClaudeUsage, formatCodexUsage } from "./overview.mjs";
 import crypto from "node:crypto";
@@ -33,7 +34,7 @@ import { WebDraftStore } from "./web-draft-store.mjs";
 import { WebAppearanceStore } from "./web-appearance-store.mjs";
 import { spanChanges } from "./web/executions.mjs";
 import { GlobalDock } from "./global-dock.mjs";
-import { loadHosts, queryHost, queryHostHistory, remoteCommand } from "./global-hosts.mjs";
+import { loadHosts, queryHost, queryHostFilePreview, queryHostHistory, remoteCommand } from "./global-hosts.mjs";
 
 const ASSETS = new Map([
   ["/", ["desktop.html", "text/html; charset=utf-8"]],
@@ -68,6 +69,8 @@ const ASSETS = new Map([
   ["/xterm.css", [new URL(import.meta.resolve("@xterm/xterm/css/xterm.css")), "text/css; charset=utf-8"]],
   ["/style.css", ["style.css", "text/css; charset=utf-8"]],
 ]);
+const webAssetURL = file => file instanceof URL ? file : new URL(`./web/${file}`, import.meta.url);
+const publicAssetPaths = new Set(Array.from(ASSETS.values(), ([file]) => fileURLToPath(webAssetURL(file))));
 const LEGACY_COOKIE = "waga_web";
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -107,9 +110,9 @@ const isImage = filename => imageTypes.has(path.extname(filename).toLowerCase())
 function previewFormat(filename) {
   const extension = path.extname(filename).toLowerCase();
   const type = imageTypes.get(extension);
-  if (type) return { type };
+  if (type) return { type, limit: ATTACHMENT_LIMIT };
   const language = textLanguages.get(extension);
-  if (language !== undefined) return { type: "text/plain; charset=utf-8", language };
+  if (language !== undefined) return { type: "text/plain; charset=utf-8", language, limit: TEXT_PREVIEW_LIMIT };
 }
 const uploadId = /^upload-[a-zA-Z0-9]{6}$/;
 const imagePreview = id => `/api/attachment-images/${id}`;
@@ -215,6 +218,34 @@ async function trackedPreviewFile(filename, session) {
   }
 }
 
+function filePreviewFormat(filename) {
+  const format = filename && path.isAbsolute(filename) && !filename.includes("\0") && previewFormat(filename);
+  if (!format) throw previewNotFound();
+  return format;
+}
+
+export async function readWebFilePreview(filename, { attachmentRoot = attachmentDirectory(), findSession, attached = false }) {
+  const format = filePreviewFormat(filename);
+  const real = await fs.realpath(filename).catch(error => {
+    if (["ENOENT", "ENOTDIR", "ELOOP", "EACCES"].includes(error.code)) throw previewNotFound();
+    throw error;
+  });
+  // Only files already published as web assets may bypass the workspace rule.
+  if (publicAssetPaths.has(real)) return { format, data: await readPreviewFile(real, { canonical: true, limit: format.limit }) };
+  const attachment = attached || await resolveAttachmentImage(attachmentRoot, filename);
+  if (!attachment && !await registeredPreview(filename, attachmentRoot)) {
+    const session = await findSession();
+    if (!session || !await trackedPreviewFile(filename, session)) throw previewNotFound();
+  }
+  return { format, data: await readPreviewFile(filename, { canonical: !attachment, limit: format.limit }) };
+}
+
+function replyFilePreview(response, format, data) {
+  if (format.language) response.setHeader("X-Waga-Preview-Language", format.language);
+  response.writeHead(200, { "Content-Type": format.type, "Cross-Origin-Resource-Policy": "same-origin" });
+  response.end(data);
+}
+
 async function readUpload(request, response, label = "첨부 파일") {
   if (request.headers["content-type"] !== "application/octet-stream") throw fail(415, "파일 바이트가 필요합니다.");
   const tooLarge = () => {
@@ -254,6 +285,7 @@ function publicSession(session) {
 export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, port = 4317, appearanceStore = new WebAppearanceStore(),
   token = crypto.randomBytes(32).toString("hex"), now = Date.now, settingsStore = new WagaSettingsStore(), workflowStore = new WorkflowStore(), executionStore = new ExecutionStore(), runStore = new RunStore(), workStore = new WorkStore(), orderStore = new DockOrderStore(), launch = launchWorkflow, running = workflowRunning, assistant = new WorkAssistant({ store: workStore }), terminalFactory,
   readHosts = loadHosts, remoteQuery = queryHost, remoteHistory = queryHostHistory, remoteTerminal = openRemoteTerminal, remoteMessageFile = uploadRemoteMessage,
+  remoteFilePreview = queryHostFilePreview,
   attachmentsDirectory = attachmentDirectory() } = {}) {
   if (!bridge) throw new TypeError("A session bridge is required");
   const attachmentRoot = path.resolve(attachmentsDirectory);
@@ -300,7 +332,7 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
   const [settingsDialog, searchDialog] = await Promise.all(["settings-dialog.html", "conversation-search-dialog.html"]
     .map(file => fs.readFile(new URL(`./web/${file}`, import.meta.url), "utf8")));
   const assets = new Map(await Promise.all([...ASSETS].map(async ([route, [file, type]]) => {
-    const url = file instanceof URL ? file : new URL(`./web/${file}`, import.meta.url);
+    const url = webAssetURL(file);
     const data = type.startsWith("text/html")
       ? (await fs.readFile(url, "utf8")).replace("<!-- waga-settings-dialog -->", () => settingsDialog)
         .replace("<!-- waga-search-dialog -->", () => searchDialog)
@@ -509,11 +541,19 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
         if (!page) throw fail(404, "원문에서 메시지를 찾을 수 없습니다. 다시 검색해 주세요.");
         json(response, 200, page); return;
       }
-      const remote = /^\/api\/hosts\/([^/]+)\/sessions\/([^/]+)\/(messages|connection|terminal|draft|message-file)$/.exec(url.pathname);
+      const remote = /^\/api\/hosts\/([^/]+)\/sessions\/([^/]+)\/(messages|connection|terminal|draft|message-file|file-preview)$/.exec(url.pathname);
       if (remote) {
         const hostId = decodeURIComponent(remote[1]), sessionId = decodeURIComponent(remote[2]);
         const host = await resolveRemoteSession(hostId, sessionId);
         const target = `${hostId}/${sessionId}`;
+        if (request.method === "GET" && remote[3] === "file-preview") {
+          if (!host.summary.webFilePreview || !isNativeSessionId(sessionId)) throw fail(409, "파일을 보려면 이 PC의 Waga를 업데이트해 주세요.");
+          const filename = url.searchParams.get("path"), format = filePreviewFormat(filename);
+          const controller = new AbortController();
+          response.once("close", () => controller.abort());
+          const data = await remoteFilePreview(host, sessionId, filename, { limit: format.limit, signal: controller.signal });
+          replyFilePreview(response, format, data); return;
+        }
         if (remote[3] === "draft") {
           checkRemoteInput(host, sessionId);
           await handleDraft(target, request, response); return;
@@ -777,18 +817,19 @@ export async function startWebServer({ bridge, cwd = process.cwd(), filterCwd, p
       }
       const imageMatch = /^\/api\/attachment-images\/(upload-[a-zA-Z0-9]{6})$/.exec(url.pathname);
       if (request.method === "GET" && (imageMatch || url.pathname === "/api/file-preview")) {
-        const filename = imageMatch ? await attachmentImageFile(attachmentRoot, imageMatch[1]) : url.searchParams.get("path");
-        const format = filename && path.isAbsolute(filename) && previewFormat(filename);
-        if (!format) throw previewNotFound();
-        const attachment = imageMatch || await resolveAttachmentImage(attachmentRoot, filename);
-        if (!attachment && !await registeredPreview(filename, attachmentRoot)) {
-          const session = (await discover()).sessions.find(row => row.id === url.searchParams.get("session"));
-          if (!session || !await trackedPreviewFile(filename, session)) throw previewNotFound();
+        if (!imageMatch && url.searchParams.has("asset")) {
+          const route = url.searchParams.get("asset"), entry = ASSETS.get(route);
+          const format = entry && previewFormat(fileURLToPath(webAssetURL(entry[0])));
+          const data = assets.get(route)?.data;
+          if (!format || !data || Buffer.byteLength(data) > format.limit) throw previewNotFound();
+          replyFilePreview(response, format, data); return;
         }
-        const data = await readPreviewFile(filename, { canonical: !attachment, limit: isImage(filename) ? ATTACHMENT_LIMIT : TEXT_PREVIEW_LIMIT });
-        if (format.language) response.setHeader("X-Waga-Preview-Language", format.language);
-        response.writeHead(200, { "Content-Type": format.type, "Cross-Origin-Resource-Policy": "same-origin" });
-        response.end(data); return;
+        const filename = imageMatch ? await attachmentImageFile(attachmentRoot, imageMatch[1]) : url.searchParams.get("path");
+        const { format, data } = await readWebFilePreview(filename, {
+          attachmentRoot, attached: Boolean(imageMatch),
+          findSession: async () => (await discover()).sessions.find(row => row.id === url.searchParams.get("session")),
+        });
+        replyFilePreview(response, format, data); return;
       }
       const actionMatch = /^\/api\/sessions\/([^/]+)\/(order|rename|archive|connection|terminal)$/.exec(url.pathname);
       if (request.method === "POST" && actionMatch) {

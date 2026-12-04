@@ -22,42 +22,41 @@ function localFileLink(value) {
     return { path: decodeURIComponent(reference.file), line: reference.line };
   } catch { return null; }
 }
-function filePreviewHref(path, session) {
-  return `/api/file-preview?${new URLSearchParams({ path, session })}`;
-}
 markdown.validateLink = value => {
   const url = URL.parse(value);
   return url?.protocol === "https:" || url?.protocol === "http:" || Boolean(localFileLink(value));
 };
 markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
-markdown.renderer.rules.link_open = (tokens, index, options, { sessionId }, renderer) => {
+markdown.renderer.rules.link_open = (tokens, index, options, { previewHref }, renderer) => {
   const token = tokens[index];
-  const file = localFileLink(token.attrGet("href"));
-  if (file) {
-    if (!sessionId) {
-      token.attrs = token.attrs.filter(([name]) => name !== "href");
-      return renderer.renderToken(tokens, index, options);
-    }
-    token.attrSet("href", filePreviewHref(file.path, sessionId));
+  const href = token.attrGet("href"), file = localFileLink(href), url = URL.parse(href);
+  const published = url?.origin === location.origin && [".mjs", ".js", ".css"].some(extension => url.pathname.endsWith(extension));
+  const preview = file ? previewHref?.(file.path)
+    : published ? `/api/file-preview?${new URLSearchParams({ asset: url.pathname })}` : null;
+  if (preview) {
+    token.attrSet("href", preview);
     token.attrSet("data-file-preview", "");
-    if (file.line) token.attrSet("data-preview-line", file.line);
+    if (file?.line) token.attrSet("data-preview-line", file.line);
     token.attrSet("aria-haspopup", "dialog");
+  } else if (file) {
+    token.attrs = token.attrs.filter(([name]) => name !== "href");
+  } else {
+    token.attrSet("target", "_blank");
+    token.attrSet("rel", "noopener noreferrer");
   }
-  token.attrSet("target", "_blank");
-  token.attrSet("rel", "noopener noreferrer");
   return renderer.renderToken(tokens, index, options);
 };
 
-export function formatMarkdown(text, sessionId) {
-  return markdown.render(text, { sessionId });
+export function formatMarkdown(text, previewHref) {
+  return markdown.render(text, { previewHref });
 }
 
 // Plain paths in prompts have no Markdown link token. A path with spaces can
 // occupy a whole line or be enclosed in backticks or a Markdown link.
 const barePngPath = /(?:^|[\s<"'([])(\/[^\s<>"'()[\]]+\.png)(?=$|[\s<>"'()[\]]|[,.;!?](?=$|\s))/giu;
 
-export function pngPreviewLinks(text, sessionId) {
-  if (!sessionId || !text.toLowerCase().includes(".png")) return [];
+export function pngPreviewLinks(text, previewHref) {
+  if (!previewHref || !text.toLowerCase().includes(".png")) return [];
   const paths = new Set();
   const add = value => {
     const file = localFileLink(value);
@@ -76,7 +75,7 @@ export function pngPreviewLinks(text, sessionId) {
       }
     }
   }
-  return Array.from(paths, path => ({ path, href: filePreviewHref(path, sessionId) }));
+  return Array.from(paths, path => ({ path, href: previewHref(path) }));
 }
 
 export function formatCommand(text) {
