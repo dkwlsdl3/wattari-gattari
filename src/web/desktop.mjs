@@ -3,7 +3,6 @@ import { api } from "./api.mjs";
 import { initSettings } from "./settings.mjs";
 import { initConversationSearch } from "./conversation-search.mjs";
 import { providerBrands, providerIcon } from "./provider-icon.mjs";
-import { initCosmosWallpaper } from "./cosmos-wallpaper.mjs";
 
 const $ = selector => document.querySelector(selector);
 const surface = $("#desktop");
@@ -16,7 +15,6 @@ const creator = "new-session";
 const layoutKey = "waga:desktop-windows";
 const frames = new Map();
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-const updateCosmosWallpaper = initCosmosWallpaper($("#cosmos-surface"));
 let sessions = new Map(), localRows = [], remoteRows = [];
 let localHostName = "", localPcName = "";
 let refreshing = false, pickerMode = "sessions", pickerSelection = null, alertKey = "";
@@ -444,12 +442,10 @@ function syncAfterlight() {
 function syncWallpaper() {
   syncNebula();
   syncAfterlight();
-  const { wallpaper, motion } = document.body.dataset;
-  updateCosmosWallpaper(wallpaper, motion === "true" && !reducedMotion.matches && !document.hidden);
 }
 
 reducedMotion.addEventListener("change", syncWallpaper);
-document.addEventListener("visibilitychange", syncWallpaper);
+document.addEventListener("visibilitychange", syncNebula);
 function showWallpaper(wallpaper, motion) {
   document.body.dataset.wallpaper = wallpaper;
   document.body.dataset.motion = String(motion);

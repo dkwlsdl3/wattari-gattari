@@ -35,10 +35,6 @@ The web workspace spiral galaxy uses the Afterlight renderer:
 - Copyright (c) 2026 Donovan Baney
 - MIT License (included in `src/web/vendor/afterlight-LICENSE.txt`)
 
-The web workspace also uses [Cosmos](https://github.com/Eluvade/cosmos) 1.3.0,
-copyright (c) 2026 Eluvade, under the MIT License included in the installed package.
-The black hole background uses the [Cosmos demo's noise texture](https://github.com/Eluvade/cosmos/blob/eb735cee6e3e744a1585fdc78443f74546a06a3a/examples/radial-noise.png).
-
 The web conversation uses markdown-it 15.0.3 and Highlight.js browser assets 11.12.0:
 
 - https://github.com/markdown-it/markdown-it — MIT License

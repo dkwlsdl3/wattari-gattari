@@ -6,11 +6,10 @@ import { defaultWagaSettingsPath } from "./waga-settings.mjs";
 const fontFields = ["bodyFamily", "bodySize", "bodySpacing", "codeFamily", "codeSize", "codeSpacing"];
 const colorFields = ["bg", "panel", "text", "muted", "accent", "success", "alert"];
 const desktopDefaults = { wallpaper: "nebula", motion: true };
-const wallpapers = new Set(["nebula", "milky-way", "night", "plain", "afterlight",
-  "cosmos-black-hole", "cosmos-galaxy", "cosmos-nebula"]);
+const removedWallpapers = ["cosmos-black-hole", "cosmos-galaxy", "cosmos-nebula"];
 
 function desktopAppearance(value) {
-  if (!wallpapers.has(value?.wallpaper) || typeof value.motion !== "boolean") {
+  if (!["nebula", "milky-way", "night", "plain", "afterlight"].includes(value?.wallpaper) || typeof value.motion !== "boolean") {
     throw Object.assign(new Error("배경 화면 설정을 확인해 주세요."), { status: 400 });
   }
   return { wallpaper: value.wallpaper, motion: value.motion };
@@ -66,7 +65,11 @@ export class WebAppearanceStore {
   }
 
   loadDesktop() {
-    try { return desktopAppearance(JSON.parse(fs.readFileSync(this.desktopPath, "utf8"))); }
+    try {
+      const saved = JSON.parse(fs.readFileSync(this.desktopPath, "utf8"));
+      if (removedWallpapers.includes(saved?.wallpaper)) saved.wallpaper = desktopDefaults.wallpaper;
+      return desktopAppearance(saved);
+    }
     catch (error) {
       if (error.code === "ENOENT") return { ...desktopDefaults };
       throw new Error("Waga 배경 설정을 읽을 수 없습니다.", { cause: error });

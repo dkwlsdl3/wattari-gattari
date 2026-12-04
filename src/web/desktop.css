@@ -28,13 +28,6 @@
 [data-wallpaper="afterlight"] .desktop-wallpaper{background:#080b19}
 #afterlight-surface{position:absolute;inset:0;transform:translate(8%,-6%) scale(1.2);opacity:.72}
 #afterlight-surface canvas{display:block;width:100%;height:100%}
-[data-wallpaper^="cosmos-"] .desktop-wallpaper{background:radial-gradient(ellipse at 61% 44%,#0c1428,#050810 76%)}
-#cosmos-surface{position:absolute;inset:0;opacity:.78}
-#cosmos-surface canvas{position:absolute;left:58%;top:44%;width:min(145vmin,120vw);height:auto;transform:translate(-50%,-50%)}
-[data-wallpaper="cosmos-nebula"] #cosmos-surface canvas{top:51%;width:min(180vmin,145vw);filter:brightness(1.75)}
-@media(prefers-reduced-motion:no-preference){
-  [data-wallpaper="cosmos-nebula"][data-motion="true"] #cosmos-surface{animation:wallpaper-drift 118s ease-in-out infinite alternate}
-}
 [data-wallpaper="plain"] .desktop-wallpaper{background:#141b2a}
 [data-wallpaper]:not([data-wallpaper="milky-way"]) #wallpaper-credit{display:none}
 [data-motion="false"] .desktop-wallpaper::before,[data-motion="false"] .desktop-wallpaper::after{animation:none}
