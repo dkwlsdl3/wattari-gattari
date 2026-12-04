@@ -45,6 +45,22 @@ test("native host CLI rejects malformed argv and reports a missing executable", 
   await assert.rejects(run(["claude", "claude:proof", "--", path.join(root, "missing")]), (error) => error.code === 1 && error.stderr.includes("ENOENT"));
 });
 
+test("Claude inherits a configured directory and falls back to its default for a blank directory", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "waga-proof-claude-config-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const args = [host, "claude", "claude:waga-proof", "--", process.execPath, "-e",
+    "console.log(JSON.stringify({ configDirectory: process.env.CLAUDE_CONFIG_DIR }))"];
+  const run = promisify(execFile);
+  for (const configDirectory of ["", path.join(root, "configured")]) {
+    const { stdout } = await run(process.execPath, args, {
+      cwd: root,
+      env: { ...process.env, XDG_STATE_HOME: root, CLAUDE_CONFIG_DIR: configDirectory, WAGA_WAIT_FOR_VISIBLE: "0" },
+      timeout: 3000,
+    });
+    assert.equal(JSON.parse(stdout).configDirectory, configDirectory || undefined);
+  }
+});
+
 test("tmux control commands have a hard process deadline", { timeout: 8000 }, async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "waga-proof-tmux-timeout-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

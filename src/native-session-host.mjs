@@ -25,9 +25,13 @@ export async function waitForVisibleTerminal({
   throw Object.assign(new Error("No terminal is viewing the native frontend; reopen it from the dock"), { code: "TMUX_VIEW_TIMEOUT" });
 }
 
-function defaultLaunch(command, args, { cwd, onSignal }) {
+function defaultLaunch(command, args, { cwd, onSignal, provider }) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, env: process.env, stdio: "inherit" });
+    const env = { ...process.env };
+    // tmux uses a blank override to clear inherited values. Claude requires the
+    // variable to be absent to use its default configuration directory.
+    if (provider === "claude" && env.CLAUDE_CONFIG_DIR === "") delete env.CLAUDE_CONFIG_DIR;
+    const child = spawn(command, args, { cwd, env, stdio: "inherit" });
     const handlers = new Map(["SIGHUP", "SIGTERM"].map((signal) => [signal, () => {
       onSignal(signal);
       child.kill(signal);
@@ -86,6 +90,7 @@ export async function runNativeSessionHost(args = process.argv.slice(2), {
     eventLog.record("native_session_started", { ...context, command });
     const result = await launch(command, commandArgs, {
       cwd,
+      provider,
       onSignal: (signal) => eventLog.record("native_session_host_signal", { ...context, signal }),
     });
     eventLog.record("native_session_exited", {
