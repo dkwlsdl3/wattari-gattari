@@ -972,6 +972,10 @@ function openSessionMenu(x, y) {
 }
 $("main").addEventListener("contextmenu", event => {
   if (!session() || !event.target.closest(".session-content, #review-panel")) return;
+  if (event.target.closest("a[href]")) {
+    sessionMenu.hidePopover();
+    return;
+  }
   event.preventDefault();
   openSessionMenu(event.clientX, event.clientY);
 });
