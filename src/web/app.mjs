@@ -1,7 +1,7 @@
 import Sortable from "/sortable.mjs";
 import { initTerminal } from "./terminal.mjs";
 import { DraftStore, ServerDraftStore } from "./drafts.mjs";
-import { conversationItems, mergeMessages } from "./conversation.mjs";
+import { conversationItems, mergeMessages, readableClaudeInput } from "./conversation.mjs";
 import { initHistoryStream, mergeLatestHistory } from "./history-stream.mjs";
 import { initConversationSearch, revealSearchHit } from "./conversation-search.mjs";
 import { formatCommand, formatFileSource, formatMarkdown, formatToolOutput, pngPreviewLinks } from "./format.mjs";
@@ -572,7 +572,7 @@ function renderConversation() {
   const identity = selected ? `${selected.id}:${selected.cwd}` : activeKey();
   const anchored = anchoredHistory?.identity === identity;
   const history = anchored ? anchoredHistory : histories.get(identity);
-  const items = conversationItems({ history: history?.messages ?? [] });
+  const items = conversationItems({ history: history?.messages ?? [], provider: selected?.provider });
   renderSessionStatus();
   const key = JSON.stringify([identity, anchored, history?.nextCursor, history?.loading, history?.pinnedInput,
     selected?.hostId && [selected.webHistory, selected.hostReachable], items]); if (key === previewKey) return;
@@ -692,7 +692,7 @@ async function loadPinnedInput(selected, identity, history) {
   try {
     const { input } = await api(route, undefined, { signal: AbortSignal.timeout(10_000) });
     if (history.pinnedInputCursor !== cursor) return;
-    history.pinnedInput = input;
+    history.pinnedInput = input && selected.provider === "claude" ? readableClaudeInput(input) : input;
     if (`${session()?.id}:${session()?.cwd}` === identity && histories.get(identity) === history) renderConversation();
   } catch { /* The transcript remains usable if a supplemental lookup expires. */ }
 }
@@ -956,6 +956,33 @@ messageViewport.addEventListener("scroll", () => {
   if (!anchoredHistory) scrollPositions.set(previewIdentity, messageViewport.scrollTop);
   while (scrollPositions.size > 20) scrollPositions.delete(scrollPositions.keys().next().value);
   if (messageViewport.scrollTop < 80) void loadHistory(true);
+});
+let selectionStart;
+document.addEventListener("pointerdown", event => {
+  if (event.pointerType !== "mouse" || event.button !== 0) return;
+  selectionStart = event.target.closest("#transcript, #pinned-input")
+    ? { x: event.clientX, y: event.clientY } : null;
+});
+document.addEventListener("pointerup", async event => {
+  if (event.pointerType !== "mouse" || event.button !== 0) return;
+  const start = selectionStart;
+  selectionStart = null;
+  if (!start || (event.clientX === start.x && event.clientY === start.y)) return;
+  const selection = document.getSelection();
+  if (!selection || selection.isCollapsed) return;
+  const node = selection.getRangeAt(0).commonAncestorContainer;
+  if (!transcript.contains(node) && !pinnedInput.contains(node)) return;
+  const text = selection.toString();
+  if (!text.trim()) return;
+  try {
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    // The Clipboard API is unavailable on Waga's plain HTTP addresses.
+    if (document.execCommand("copy")) return;
+  } catch { /* Let the user know below when the browser denies the write. */ }
+  notice("자동 복사를 할 수 없습니다. Ctrl+C로 복사해 주세요.");
 });
 const conversationResize = new ResizeObserver(entries => {
   if (entries.some(entry => entry.target === messageViewport)) keepLatestInView();

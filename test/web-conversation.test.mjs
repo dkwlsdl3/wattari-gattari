@@ -45,6 +45,20 @@ test("native history keeps repeated turns and merges only the matching completed
   assert.deepEqual(items.map(row => row.text), history.map(row => row.text));
 });
 
+test("Claude conversation shows the body of paired paste markers and keeps the original record", () => {
+  const tag = '<pasted_content id="2847">';
+  const close = '</pasted_content id="2847">';
+  const unmatched = `${tag}\n짝이 맞지 않는 표식\n</pasted_content id="12ab">\n`;
+  const body = "  붙여넣은 첫 줄\n\n다음 줄\n";
+  const text = `${unmatched}\n${tag}\n${body}${close}\n내 질문`;
+  const history = [{ role: "user", text }, { role: "assistant", text }];
+  const [input, answer] = conversationItems({ history, provider: "claude" });
+  assert.equal(input.text, `${unmatched}${body}내 질문`);
+  assert.equal(answer.text, text);
+  assert.equal(history[0].text, text);
+  assert.equal(conversationItems({ history, provider: "codex" })[0].text, text);
+});
+
 test("Codex elapsed time appears once after the last loaded item in its turn", () => {
   const items = conversationItems({ history: [
     { id: "u1", turnId: "t1", role: "user", text: "질문", turnDurationMs: 526_841 },

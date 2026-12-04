@@ -4,6 +4,12 @@ export function readableReply(value = "") {
   return value.replace(replyPrefix, "").trim();
 }
 
+// Claude repeats the attribute on the closing tag. Match a complete pair before the next marker.
+const claudePasteBlock = /^(?:\r?\n){0,2}<pasted_content(?<marker> id="[0-9a-f]{4}")?>\r?\n(?<body>(?:(?!<\/?pasted_content[ >])[^\n]*\n)*)<\/pasted_content\k<marker>>\r?(?:\n|$)/gm;
+export function readableClaudeInput(text) {
+  return text.replace(claudePasteBlock, "$<body>");
+}
+
 function formatHookText(text) {
   return text.split("\n").map(line => {
     const atStart = line.startsWith("① ");
@@ -26,7 +32,7 @@ function formatHookText(text) {
   }).join("\n");
 }
 
-export function conversationItems({ history, preview, records = [], inputs = new Map(), pending } = {}) {
+export function conversationItems({ history, preview, records = [], inputs = new Map(), pending, provider } = {}) {
   const exchanges = new Map();
   for (const record of [...records].sort((a, b) => (a.at ?? 0) - (b.at ?? 0))) {
     if (record.state === "created") continue;
@@ -50,7 +56,8 @@ export function conversationItems({ history, preview, records = [], inputs = new
     for (const row of history) {
       const label = row.role === "activity" ? row.tool || "도구 실행" : { user: "나", hook: "훅 메시지" }[row.role] ?? "응답";
       const text = row.role === "assistant" ? readableReply(row.text) : row.text || label;
-      items.push({ ...row, label, text: row.role === "hook" ? formatHookText(text) : text });
+      const displayText = row.role === "user" && provider === "claude" ? readableClaudeInput(text) : text;
+      items.push({ ...row, label, text: row.role === "hook" ? formatHookText(text) : displayText });
       if (lastTurnItem.get(row.turnId) === row && turnDurations.has(row.turnId)) {
         items.push({ id: `duration:${row.turnId}`, role: "activity", kind: "session-event",
           text: "작업 소요 시간", durationMs: turnDurations.get(row.turnId) });
