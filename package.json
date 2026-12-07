@@ -40,8 +40,8 @@
     "markdown-it": "15.0.3",
     "node-pty": "1.1.0",
     "sortablejs": "1.15.7",
-    "string-width": "8.3.0",
-    "ws": "^8.18.3"
+    "string-width": "9.0.0",
+    "ws": "^8.23.1"
   },
   "allowScripts": {
     "node-pty@1.1.0": true
